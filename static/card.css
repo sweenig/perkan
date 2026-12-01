@@ -33,6 +33,8 @@
 .card-page-links-row{display:flex;gap:6px;margin-bottom:6px}
 .card-page-links-row input{flex:1;min-width:0}
 .card-page-links-row button{padding:4px 10px;border-radius:6px;border:1px solid #3a3a52;background:#1b1b2a;color:#e6e8ee;cursor:pointer}
+.card-page-link-open{display:inline-flex;align-items:center;padding:4px 10px;border-radius:6px;border:1px solid #3a3a52;background:#1b1b2a;color:#e6e8ee;text-decoration:none}
+.card-page-link-open.disabled{opacity:.35;pointer-events:none}
 .card-page-actions{display:flex;align-items:center;gap:12px;margin-top:16px}
 .card-page-actions .card-page-save{background:#5b2e8a;border-color:#b78ef5}
 .card-page-msg{font-size:13px;color:#aab}

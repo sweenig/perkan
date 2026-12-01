@@ -86,7 +86,26 @@
     rm.type = 'button';
     rm.title = 'Remove link';
     rm.addEventListener('click', () => row.remove());
-    row.append(text, url, rm);
+    // Follow the link: an anchor that tracks the URL field, clickable only for http(s) so a javascript: or
+    // data: URL typed into the field is never made followable.
+    const open = el('a', 'card-page-link-open', '↗');
+    open.target = '_blank';
+    open.rel = 'noopener noreferrer';
+    const syncOpen = () => {
+      const href = url.value.trim();
+      if (/^https?:\/\//i.test(href)) {
+        open.href = href;
+        open.title = 'Open ' + href + ' in a new tab';
+        open.classList.remove('disabled');
+      } else {
+        open.removeAttribute('href');
+        open.title = href ? 'Only http(s) links can be opened' : 'No link to open';
+        open.classList.add('disabled');
+      }
+    };
+    url.addEventListener('input', syncOpen);
+    syncOpen();
+    row.append(text, url, open, rm);
     box.appendChild(row);
   }
 
