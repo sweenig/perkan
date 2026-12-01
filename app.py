@@ -642,6 +642,30 @@ def add_card_note(card_id):
     return jsonify({'id': card_id, 'note': note}), 201
 
 
+@app.route('/api/card/<card_id>/notes/<int:note_id>', methods=['PUT'])
+def update_card_note(card_id, note_id):
+    """Edit a note's text. The note keeps its id, time and source; edited_at records the edit."""
+    data = request.get_json(silent=True)
+    text = data.get('text') if isinstance(data, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return jsonify({'error': 'text required'}), 400
+    with db.write() as conn:
+        note = db.update_card_note(conn, card_id, note_id, text.strip())
+    if note is None:
+        return jsonify({'error': 'note not found'}), 404
+    return jsonify({'id': card_id, 'note': note})
+
+
+@app.route('/api/card/<card_id>/notes/<int:note_id>', methods=['DELETE'])
+def delete_card_note(card_id, note_id):
+    """Remove a note entirely; nothing of it is kept."""
+    with db.write() as conn:
+        removed = db.delete_card_note(conn, card_id, note_id)
+    if not removed:
+        return jsonify({'error': 'note not found'}), 404
+    return jsonify({'id': card_id, 'deleted': note_id})
+
+
 @app.route('/api/card/<card_id>', methods=['DELETE'])
 def delete_card(card_id):
     with db.write() as conn:

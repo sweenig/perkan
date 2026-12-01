@@ -21,6 +21,14 @@
     return isNaN(d) ? String(iso) : d.toLocaleDateString();
   };
 
+  // Changes made on this page are recorded as coming from the UI, like the board's own (app.js adds the same header).
+  function send(method, url, body) {
+    return fetch(url, {
+      method, headers: { 'Content-Type': 'application/json', 'X-Perkan-Source': 'ui' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
   async function getJson(url) {
     const res = await fetch(url);
     if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status });
@@ -102,6 +110,7 @@
     right.append(notesAside, historyAside);
     layout.append(left, right);
     root.appendChild(layout);
+    panes = { columns, notesAside, historyAside };
 
     const top = el('div', 'card-page-top');
     const title = el('input', 'card-page-title');
@@ -199,9 +208,7 @@
       msg.className = 'card-page-msg';
       msg.textContent = 'Saving…';
       try {
-        const res = await fetch('/api/card/' + encodeURIComponent(cardId), {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        });
+        const res = await send('PUT', '/api/card/' + encodeURIComponent(cardId), body);
         if (res.status === 404) { showMissing(); return; }
         if (!res.ok) {
           let why = res.statusText;
@@ -218,23 +225,125 @@
       }
     });
 
-    renderNotes(notesAside, history);
-    renderHistory(historyAside, columns, history);
+    buildNotesAside(notesAside);
+    fillSide(history);
   }
 
-  function renderNotes(container, h) {
-    const head = el('h2', '', 'Notes' + (h && h.notes && h.notes.length ? ' (' + h.notes.length + ')' : ''));
-    const list = el('ul', 'card-page-notes-list');
+  // The notes pane is a heading, the add-note form (built once, so a draft survives a refresh) and the list.
+  // After a note is added, edited or deleted only the lists are redrawn, so unsaved changes in the card form stay.
+  let panes = null;
+  function buildNotesAside(aside) {
+    panes.notesHead = el('h2', '', 'Notes');
+    const form = el('div', 'card-page-note-add');
+    const area = el('textarea');
+    area.placeholder = 'Add a note…';
+    area.rows = 2;
+    area.setAttribute('aria-label', 'New note');
+    const add = el('button', 'card-page-save', 'Add note');
+    add.type = 'button';
+    const msg = el('span', 'card-page-msg');
+    const submit = async () => {
+      const text = area.value.trim();
+      if (!text) { msg.className = 'card-page-msg error'; msg.textContent = 'Write something first.'; return; }
+      add.disabled = true;
+      msg.className = 'card-page-msg';
+      msg.textContent = '';
+      try {
+        const res = await send('POST', '/api/card/' + encodeURIComponent(cardId) + '/notes', { text });
+        if (!res.ok) {
+          let why = res.statusText;
+          try { why = (await res.json()).error || why; } catch (e) { /* keep the status text */ }
+          throw new Error(why);
+        }
+        area.value = '';
+        await refreshSide();
+        panes.notesList.lastElementChild && panes.notesList.lastElementChild.scrollIntoView({ block: 'nearest' });
+      } catch (err) {
+        msg.className = 'card-page-msg error';
+        msg.textContent = 'Could not add the note: ' + err.message;
+      } finally {
+        add.disabled = false;
+      }
+    };
+    add.addEventListener('click', submit);
+    area.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } });
+    form.append(area, add, msg);
+    panes.notesList = el('ul', 'card-page-notes-list');
+    aside.append(panes.notesHead, form, panes.notesList);
+  }
+
+  function fillSide(h) {
     const notes = (h && h.notes) || [];
-    notes.forEach((n) => {
-      const li = el('li');
-      const meta = el('div', 'card-page-note-meta');
-      meta.append(el('span', 'tl-at', when(n.at)), el('span', 'tl-src', n.source || ''));
-      li.append(meta, el('div', 'card-page-note', n.text));
-      list.appendChild(li);
+    panes.notesHead.textContent = 'Notes' + (notes.length ? ' (' + notes.length + ')' : '');
+    panes.notesList.innerHTML = '';
+    notes.forEach((n) => panes.notesList.appendChild(noteItem(n)));
+    if (!notes.length) panes.notesList.appendChild(el('li', 'card-page-notes-empty', 'No notes yet.'));
+    panes.historyAside.innerHTML = '';
+    renderHistory(panes.historyAside, panes.columns, h);
+  }
+
+  async function refreshSide() {
+    let h = null;
+    try { h = await getJson('/api/card/' + encodeURIComponent(cardId) + '/history'); }
+    catch (err) { if (err.status === 404) { showMissing(); return; } }
+    if (panes) fillSide(h);
+  }
+
+  // One note with edit and delete controls. Editing swaps the text for a textarea; both actions go through
+  // PUT/DELETE /api/card/<id>/notes/<note id> and then reload the page data.
+  function noteItem(n) {
+    const li = el('li');
+    const meta = el('div', 'card-page-note-meta');
+    meta.append(el('span', 'tl-at', when(n.at)), el('span', 'tl-src', n.source || ''));
+    if (n.edited_at) meta.appendChild(el('span', 'card-page-note-edited', 'edited ' + when(n.edited_at)));
+    const tools = el('span', 'card-page-note-tools');
+    const edit = el('button', '', '✏️');
+    edit.type = 'button';
+    edit.title = 'Edit this note';
+    edit.setAttribute('aria-label', 'Edit this note');
+    const del = el('button', '', '🗑️');
+    del.type = 'button';
+    del.title = 'Delete this note';
+    del.setAttribute('aria-label', 'Delete this note');
+    tools.append(edit, del);
+    meta.appendChild(tools);
+    const body = el('div', 'card-page-note', n.text);
+    li.append(meta, body);
+    const url = '/api/card/' + encodeURIComponent(cardId) + '/notes/' + n.id;
+    const fail = async (res) => {
+      let why = res.statusText;
+      try { why = (await res.json()).error || why; } catch (e) { /* keep the status text */ }
+      alert('Could not change the note: ' + why);
+    };
+    edit.addEventListener('click', () => {
+      const area = el('textarea', 'card-page-note-edit');
+      area.value = n.text;
+      const row = el('div', 'card-page-note-edit-actions');
+      const ok = el('button', 'card-page-save', 'Save');
+      ok.type = 'button';
+      const cancel = el('button', '', 'Cancel');
+      cancel.type = 'button';
+      row.append(ok, cancel);
+      body.replaceWith(area);
+      li.appendChild(row);
+      area.focus();
+      cancel.addEventListener('click', () => { area.replaceWith(body); row.remove(); });
+      ok.addEventListener('click', async () => {
+        const text = area.value.trim();
+        if (!text) { alert('A note cannot be empty. Use delete to remove it.'); return; }
+        ok.disabled = true;
+        const res = await send('PUT', url, { text });
+        if (!res.ok) { ok.disabled = false; await fail(res); return; }
+        await refreshSide();
+      });
     });
-    if (!notes.length) list.appendChild(el('li', 'card-page-notes-empty', 'No notes yet.'));
-    container.append(head, list);
+    del.addEventListener('click', async () => {
+      if (!confirm('Delete this note? It is removed completely.')) return;
+      const res = await send('DELETE', url);
+      if (!res.ok) { await fail(res); return; }
+      await refreshSide();
+    });
+    return li;
   }
 
   function renderHistory(container, columns, h) {
