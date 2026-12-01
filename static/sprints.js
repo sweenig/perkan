@@ -251,6 +251,12 @@ function cardRow(card, closed) {
   edit.setAttribute('aria-label', `Edit card: ${card.title}`);
   edit.addEventListener('click', () => openCardEditModal(card));
   li.appendChild(edit);
+  const open = el('a', 'sp-edit', '↗');
+  open.href = `/card/${encodeURIComponent(card.id)}`;
+  open.title = 'Open as a page';
+  open.setAttribute('aria-label', `Open card as a page: ${card.title}`);
+  open.draggable = false;
+  li.appendChild(open);
   if (!closed) {
     li.draggable = true;
     li.addEventListener('dragstart', (e) => {

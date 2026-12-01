@@ -1,0 +1,286 @@
+// Card page: one card as a full page at /card/<id>. Reads the card, its history and the columns, sprints
+// and projects through the same API as the board, and saves edits with PUT /api/card/<id>.
+(function () {
+  const root = document.getElementById('cardPage');
+  if (!root) return;
+  const cardId = root.dataset.cardId;
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const when = (iso) => {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return isNaN(d) ? String(iso) : d.toLocaleString();
+  };
+  const day = (iso) => {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return isNaN(d) ? String(iso) : d.toLocaleDateString();
+  };
+
+  async function getJson(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw Object.assign(new Error(res.statusText), { status: res.status });
+    return res.json();
+  }
+
+  function showMissing() {
+    document.title = 'Card not found - Personal Kanban';
+    root.innerHTML = '';
+    const box = el('div', 'card-page-missing');
+    box.appendChild(el('h1', '', 'Card not found'));
+    const p = el('p', '', 'There is no card with this id. It may have been deleted. ');
+    const a = el('a', '', 'Back to the board');
+    a.href = '/';
+    p.appendChild(a);
+    box.appendChild(p);
+    root.appendChild(box);
+  }
+
+  function copyLink(button) {
+    const url = location.href;
+    const done = () => {
+      const old = button.textContent;
+      button.textContent = '✔ Copied';
+      setTimeout(() => { button.textContent = old; }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(done, () => fallbackCopy(url, done));
+    } else {
+      fallbackCopy(url, done);
+    }
+  }
+  function fallbackCopy(text, done) {
+    const t = el('textarea');
+    t.value = text;
+    t.style.position = 'fixed';
+    t.style.opacity = '0';
+    document.body.appendChild(t);
+    t.select();
+    try { document.execCommand('copy'); done(); } catch (e) { /* the URL is in the address bar */ }
+    t.remove();
+  }
+
+  function linkRow(link, box) {
+    const row = el('div', 'card-page-links-row');
+    const text = el('input');
+    text.type = 'text';
+    text.placeholder = 'Text';
+    text.value = link.text || '';
+    const url = el('input');
+    url.type = 'url';
+    url.placeholder = 'https://…';
+    url.value = link.url || '';
+    const rm = el('button', '', '✕');
+    rm.type = 'button';
+    rm.title = 'Remove link';
+    rm.addEventListener('click', () => row.remove());
+    row.append(text, url, rm);
+    box.appendChild(row);
+  }
+
+  function field(labelText, control, id) {
+    const wrap = el('div');
+    const label = el('label', '', labelText);
+    if (id) { label.htmlFor = id; control.id = id; }
+    wrap.append(label, control);
+    return wrap;
+  }
+
+  function render(card, columns, sprints, projects, history) {
+    document.title = card.title + ' - Personal Kanban';
+    root.innerHTML = '';
+    // Two columns across the full width: the card on the left two thirds, its notes scrolling on the right third.
+    const layout = el('div', 'card-page-layout');
+    const left = el('div', 'card-page-left');
+    const right = el('div', 'card-page-right');          // two asides stacked: notes, then history
+    const notesAside = el('aside', 'card-page-notes');
+    const historyAside = el('aside', 'card-page-history');
+    right.append(notesAside, historyAside);
+    layout.append(left, right);
+    root.appendChild(layout);
+
+    const top = el('div', 'card-page-top');
+    const title = el('input', 'card-page-title');
+    title.type = 'text';
+    title.value = card.title || '';
+    title.setAttribute('aria-label', 'Title');
+    const copy = el('button', '', '🔗 Copy link');
+    copy.type = 'button';
+    copy.addEventListener('click', () => copyLink(copy));
+    top.append(title, copy);
+    left.appendChild(top);
+
+    const grid = el('div', 'card-page-grid');
+    const main = el('div');
+    const desc = el('textarea');
+    desc.value = card.description || '';
+    main.appendChild(field('Description', desc, 'cpDesc'));
+    const linksBox = el('div');
+    (card.links || []).forEach((l) => linkRow(l, linksBox));
+    const addLink = el('button', '', '＋ Add link');
+    addLink.type = 'button';
+    addLink.addEventListener('click', () => linkRow({}, linksBox));
+    const linksWrap = el('div');
+    linksWrap.appendChild(el('label', '', 'Links'));
+    linksWrap.append(linksBox, addLink);
+    main.appendChild(linksWrap);
+
+    const side = el('div');
+    const colSel = el('select');
+    columns.forEach((c) => {
+      const o = el('option', '', c.title + (c.hidden ? ' (hidden)' : ''));
+      o.value = c.id;
+      colSel.appendChild(o);
+    });
+    colSel.value = card.column;
+    side.appendChild(field('Column', colSel, 'cpColumn'));
+
+    const sprintSel = el('select');
+    const backlog = el('option', '', 'Backlog (no sprint)');
+    backlog.value = 'backlog';
+    sprintSel.appendChild(backlog);
+    sprints.forEach((s) => {
+      const o = el('option', '', s.name + (s.state ? ' (' + s.state + ')' : ''));
+      o.value = s.id;
+      sprintSel.appendChild(o);
+    });
+    sprintSel.value = card.sprint || 'backlog';
+    side.appendChild(field('Sprint', sprintSel, 'cpSprint'));
+
+    const project = el('input');
+    project.type = 'text';
+    project.setAttribute('list', 'cpProjects');
+    project.value = card.project || '';
+    const dl = el('datalist');
+    dl.id = 'cpProjects';
+    projects.forEach((p) => { const o = el('option'); o.value = p.name; dl.appendChild(o); });
+    side.append(field('Project', project, 'cpProject'), dl);
+
+    const assignee = el('input');
+    assignee.type = 'text';
+    assignee.value = card.assignee || '';
+    side.appendChild(field('Assignee', assignee, 'cpAssignee'));
+
+    const meetingLabel = el('label', 'card-page-meeting');
+    const meeting = el('input');
+    meeting.type = 'checkbox';
+    meeting.checked = !!card.meeting;
+    meetingLabel.append(meeting, document.createTextNode('From a meeting on the calendar'));
+    side.appendChild(meetingLabel);
+
+    grid.append(main, side);
+    left.appendChild(grid);
+
+    const actions = el('div', 'card-page-actions');
+    const save = el('button', 'card-page-save', 'Save');
+    save.type = 'button';
+    const msg = el('span', 'card-page-msg');
+    msg.setAttribute('role', 'status');
+    actions.append(save, msg);
+    left.appendChild(actions);
+
+    save.addEventListener('click', async () => {
+      const newTitle = title.value.trim();
+      if (!newTitle) { msg.textContent = 'A title is required.'; msg.className = 'card-page-msg error'; return; }
+      const links = [...linksBox.querySelectorAll('.card-page-links-row')]
+        .map((r) => { const i = r.querySelectorAll('input'); return { text: i[0].value.trim(), url: i[1].value.trim() }; })
+        .filter((l) => l.url);
+      const body = {
+        title: newTitle, description: desc.value, project: project.value.trim(),
+        assignee: assignee.value.trim(), meeting: meeting.checked, links,
+      };
+      if (colSel.value !== card.column) body.column = colSel.value;
+      if (sprintSel.value !== (card.sprint || 'backlog')) body.sprint = sprintSel.value;
+      save.disabled = true;
+      msg.className = 'card-page-msg';
+      msg.textContent = 'Saving…';
+      try {
+        const res = await fetch('/api/card/' + encodeURIComponent(cardId), {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        if (res.status === 404) { showMissing(); return; }
+        if (!res.ok) {
+          let why = res.statusText;
+          try { why = (await res.json()).error || why; } catch (e) { /* keep the status text */ }
+          throw new Error(why);
+        }
+        await load();
+        const m = root.querySelector('.card-page-msg');
+        if (m) m.textContent = 'Saved.';
+      } catch (err) {
+        msg.className = 'card-page-msg error';
+        msg.textContent = 'Could not save: ' + err.message;
+        save.disabled = false;
+      }
+    });
+
+    renderNotes(notesAside, history);
+    renderHistory(historyAside, columns, history);
+  }
+
+  function renderNotes(container, h) {
+    const head = el('h2', '', 'Notes' + (h && h.notes && h.notes.length ? ' (' + h.notes.length + ')' : ''));
+    const list = el('ul', 'card-page-notes-list');
+    const notes = (h && h.notes) || [];
+    notes.forEach((n) => {
+      const li = el('li');
+      const meta = el('div', 'card-page-note-meta');
+      meta.append(el('span', 'tl-at', when(n.at)), el('span', 'tl-src', n.source || ''));
+      li.append(meta, el('div', 'card-page-note', n.text));
+      list.appendChild(li);
+    });
+    if (!notes.length) list.appendChild(el('li', 'card-page-notes-empty', 'No notes yet.'));
+    container.append(head, list);
+  }
+
+  function renderHistory(container, columns, h) {
+    const names = {};
+    columns.forEach((c) => { names[c.id] = c.title; });
+    const nm = (id) => (id ? (names[id] || id) : '—');
+    const box = container;
+    box.appendChild(el('h2', '', 'History'));
+    if (h) {
+      const dates = el('div', 'card-page-dates');
+      dates.append(
+        el('span', '', 'Created: ' + day(h.created_at)),
+        el('span', '', 'Started: ' + day(h.started_at)),
+        el('span', '', 'Completed: ' + day(h.completed_at)));
+      if (h.column_since) dates.appendChild(el('span', '', 'In ' + nm(h.column) + ' since ' + day(h.column_since)));
+      box.appendChild(dates);
+      const ul = el('ul');
+      (h.history || []).forEach((e) => {
+        const li = el('li');
+        li.append(el('span', 'tl-at', when(e.at)),
+          document.createTextNode((e.from ? nm(e.from) + ' → ' : 'Created in ') + nm(e.to)),
+          el('span', 'tl-src', e.source || ''));
+        ul.appendChild(li);
+      });
+      if (!ul.children.length) ul.appendChild(el('li', '', 'No column changes recorded yet.'));
+      box.appendChild(ul);
+    }
+  }
+
+  async function load() {
+    let card;
+    try {
+      card = await getJson('/api/card/' + encodeURIComponent(cardId));
+    } catch (err) {
+      if (err.status === 404) { showMissing(); return; }
+      root.textContent = 'Could not load the card: ' + err.message;
+      return;
+    }
+    const [cols, sprints, projects, history] = await Promise.all([
+      getJson('/api/columns?include_hidden=true').then((d) => d.columns).catch(() => []),
+      getJson('/api/sprints?include_closed=true').then((d) => d.sprints).catch(() => []),
+      getJson('/api/projects').then((d) => d.projects).catch(() => []),
+      getJson('/api/card/' + encodeURIComponent(cardId) + '/history').catch(() => null),
+    ]);
+    render(card, cols, sprints, projects, history);
+  }
+
+  if (root.dataset.found === 'false') showMissing(); else load();
+})();

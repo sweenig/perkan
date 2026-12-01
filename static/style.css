@@ -43,6 +43,8 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 .card .card-assignee{font-size:13px;color:#b9d6f2;background:rgba(60,120,180,0.25);padding:2px 12px;border-radius:16px;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,0.3);white-space:nowrap;border:1px solid rgba(139,185,255,0.35)}
 .card .edit{border:0;background:transparent;cursor:pointer;font-size:16px;padding:2px 4px;opacity:0;transition:opacity 0.2s ease}
 .card:hover .edit{opacity:1}
+.card .card-open{color:inherit;text-decoration:none;font-size:16px;padding:2px 4px;opacity:0;transition:opacity 0.2s ease}
+.card:hover .card-open{opacity:1}
 .card .card-toggle{border:0;background:transparent;color:inherit;cursor:pointer;padding:2px 4px;opacity:0;transition:opacity 0.2s ease;display:inline-flex;align-items:center}
 .card:hover .card-toggle,.card.card-flipped .card-toggle{opacity:1}
 #truncateBtn{display:inline-flex;align-items:center;gap:6px}
@@ -240,6 +242,7 @@ body.list-view-page{min-height:100vh}
 
 .list-edit-btn{border:0;background:transparent;cursor:pointer;font-size:16px;padding:6px 8px;opacity:0.6;transition:opacity 0.2s ease;border-radius:4px}
 .list-edit-btn:hover{opacity:1;background:rgba(255,255,255,0.1)}
+a.list-edit-btn{display:inline-block;color:inherit;text-decoration:none}
 
 .list-drop-zone{background-color:rgba(183,142,245,0.08);border:2px dashed rgba(183,142,245,0.45);transition:all 0.12s ease}
 .list-drop-zone.dragover{background-color:rgba(183,142,245,0.2);border-color:#b78ef5}

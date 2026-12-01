@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Card - Personal Kanban</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/card.css">
+    <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  </head>
+  <body class="card-page-body">
+    <header>
+      <div class="header-top">
+        <div class="view-switcher">
+          <a href="/" class="view-link">🎯 Board</a>
+          <a href="/list" class="view-link">📋 List</a>
+          <a href="/sprints" class="view-link">🏃 Sprints</a>
+          <a href="/burnup" class="view-link">📈 Burn-up</a>
+        </div>
+        <a id="settingsBtn" href="/settings" class="view-link" title="Board settings">⚙️ Settings</a>
+      </div>
+    </header>
+    <main id="cardPage" class="card-page" data-card-id="{{ card_id }}" data-found="{{ 'true' if found else 'false' }}">
+      <p class="card-page-loading">Loading…</p>
+    </main>
+
+    <script src="/static/card.js"></script>
+  </body>
+</html>

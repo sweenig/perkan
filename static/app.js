@@ -363,6 +363,7 @@ function createCardElement(card, projectMap) {
         ` : ''}
       </div>
       <div class="card-footer-right">
+        <a class="card-open" href="/card/${encodeURIComponent(card.id)}" draggable="false" title="Open as a page" aria-label="Open this card as a page">↗</a>
         <button type="button" class="card-toggle" title="${cardToggleLabel(truncated)}" aria-label="${cardToggleLabel(truncated)}">${expandIconSvg(truncated)}</button>
         <button class="edit" title="Edit card">✏️</button>
       </div>
@@ -951,7 +952,7 @@ cardEditModal.innerHTML = `
         <div id="linkRowsContainer" class="link-rows"></div>
         <small class="link-hint">Add shortcuts to docs, tickets, or other resources. Leave both fields empty to remove a row.</small>
       </div>
-      <div class="modal-actions"><button id="editCardSaveBtn">Save</button> <button id="editCardSplitBtn" style="display:none" title="Split this task into two">Split</button> <button id="editCardDuplicateBtn" style="display:none">Duplicate</button> <button id="editCardDeleteBtn" class="delete-btn" style="display:none">Delete</button> <button id="editCardCancelBtn">Cancel</button></div>
+      <div class="modal-actions"><button id="editCardSaveBtn">Save</button> <button id="editCardSplitBtn" style="display:none" title="Split this task into two">Split</button> <button id="editCardDuplicateBtn" style="display:none">Duplicate</button> <button id="editCardDeleteBtn" class="delete-btn" style="display:none">Delete</button> <button id="editCardCancelBtn">Cancel</button> <a id="editCardOpenPage" class="view-link" href="#" style="display:none" title="Open this card as its own page">↗ Open page</a> <button id="editCardCopyLinkBtn" type="button" style="display:none" title="Copy the direct link to this card">🔗 Copy link</button></div>
     </div>
   </div>
 `;
@@ -1111,6 +1112,8 @@ async function openCardEditModal(card, isNew = false){
     document.getElementById('editCardDuplicateBtn').style.display = 'none';
     document.getElementById('editCardDeleteBtn').style.display = 'none';
     document.getElementById('editCardSplitBtn').style.display = 'none';
+    document.getElementById('editCardOpenPage').style.display = 'none';
+    document.getElementById('editCardCopyLinkBtn').style.display = 'none';
   } else {
     titleEl.textContent = 'Edit Task';
     titleEl.style.color = '';
@@ -1121,6 +1124,10 @@ async function openCardEditModal(card, isNew = false){
     document.getElementById('editCardDuplicateBtn').style.display = 'inline-block';
     document.getElementById('editCardDeleteBtn').style.display = 'inline-block';
     document.getElementById('editCardSplitBtn').style.display = 'inline-block';
+    const openPage = document.getElementById('editCardOpenPage');
+    openPage.href = '/card/' + encodeURIComponent(card.id);
+    openPage.style.display = 'inline-block';
+    document.getElementById('editCardCopyLinkBtn').style.display = 'inline-block';
   }
 
   // apply purple styling to modal
@@ -1148,6 +1155,16 @@ function closeCardEditModal(){
 }
 
 document.getElementById('editCardCancelBtn').addEventListener('click', ()=>{ closeCardEditModal(); });
+document.getElementById('editCardCopyLinkBtn').addEventListener('click', async (ev)=>{
+  const btn = ev.currentTarget;
+  const id = document.getElementById('cardEditModal').dataset.cardId;
+  const url = location.origin + '/card/' + encodeURIComponent(id);
+  try { await navigator.clipboard.writeText(url); }
+  catch(err){ window.prompt('Copy this link', url); return; }   // clipboard needs https or localhost; show it instead
+  const old = btn.textContent;
+  btn.textContent = '✔ Copied';
+  setTimeout(()=>{ btn.textContent = old; }, 1500);
+});
 document.getElementById('editCardDeleteBtn').addEventListener('click', async ()=>{
   if(!confirm('Delete this task?')) return;
   const modal = document.getElementById('cardEditModal');
