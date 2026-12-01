@@ -1,5 +1,6 @@
 from flask import Flask, jsonify, request, render_template, Response
 import json
+import os
 import uuid
 import re
 import logging
@@ -10,6 +11,10 @@ import math
 import db
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
+
+# Release version shown on Settings > About; a release edits only the VERSION file.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'VERSION')) as _f:
+    APP_VERSION = _f.read().strip()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -342,7 +347,7 @@ def burnup_view():
 
 @app.route('/settings')
 def settings_view():
-    return render_template('settings.html')
+    return render_template('settings.html', version=APP_VERSION)
 
 
 @app.route('/card/<card_id>')

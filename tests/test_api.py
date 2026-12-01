@@ -1929,8 +1929,11 @@ class CardPageTests(Base):
         self.assertIn("'/card/' + encodeURIComponent(card.id)", self.c.get('/static/list.js').data.decode())
         self.assertIn('/card/${encodeURIComponent(card.id)}', self.c.get('/static/sprints.js').data.decode())
 
-    def test_about_version_is_bumped(self):
-        self.assertIn(b'Version 1.26', self.c.get('/settings').data)
+    def test_about_version_comes_from_the_version_file(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'VERSION')) as f:
+            version = f.read().strip()
+        self.assertRegex(version, r'^\d+\.\d+$')
+        self.assertIn(('Version ' + version).encode(), self.c.get('/settings').data)
 
 
 if __name__ == '__main__':
