@@ -1,5 +1,6 @@
 from flask import Flask, jsonify, request, render_template, Response
 import json
+import os
 import uuid
 import re
 import logging
@@ -10,6 +11,10 @@ import math
 import db
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
+
+# Release version shown on Settings > About; a release edits only the VERSION file.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'VERSION')) as _f:
+    APP_VERSION = _f.read().strip()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -335,6 +340,11 @@ def sprints_view():
     return render_template('sprints.html')
 
 
+@app.route('/projectsummary')
+def projectsummary_view():
+    return render_template('projectsummary.html')
+
+
 @app.route('/burnup')
 def burnup_view():
     return render_template('burnup.html')
@@ -342,7 +352,7 @@ def burnup_view():
 
 @app.route('/settings')
 def settings_view():
-    return render_template('settings.html')
+    return render_template('settings.html', version=APP_VERSION)
 
 
 @app.route('/card/<card_id>')
@@ -832,6 +842,23 @@ def sprint_burnup(sprint_id):
             hide = request.args.get('hide_non_working')
             return jsonify(db.sprint_burnup(conn, sprint_id, step=request.args.get('step') or 'day',
                                             hide_non_working=None if hide in (None, '') else hide))
+        except db.SprintError as err:
+            return jsonify({'error': str(err)}), err.status
+
+
+@app.route('/api/project-summary', methods=['GET'])
+def project_summary():
+    """Time spent on one project's cards: ?project=<name> (required), ?bucket=day (default), week or month;
+    ?hide_non_working=true|false overrides the saved setting (daily buckets only).
+    See db.project_summary."""
+    name = request.args.get('project')
+    if not name:
+        return jsonify({'error': 'project is required'}), 400
+    with db.read() as conn:
+        try:
+            hide = request.args.get('hide_non_working')
+            return jsonify(db.project_summary(conn, name, bucket=request.args.get('bucket') or 'day',
+                                              hide_non_working=None if hide in (None, '') else hide))
         except db.SprintError as err:
             return jsonify({'error': str(err)}), err.status
 

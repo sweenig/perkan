@@ -55,6 +55,20 @@
 .bu-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .bu-list a{color:#b78ef5}
 .bu-sub-h{margin:14px 0 4px;font-size:13px;color:#a0a4ad}
+.bu-table td a{color:#b78ef5;text-decoration:none}
+.bu-table td a:hover,.bu-table td a:focus-visible{text-decoration:underline}
+.bu-sort{all:unset;cursor:pointer;font-weight:600;color:#a0a4ad;white-space:nowrap}
+.bu-sort:hover,.bu-sort:focus-visible{color:#e6e8ee;text-decoration:underline}
+.bu-project{margin:0 20px 24px}
+.ps-layout .bu-proj-grid{grid-template-columns:minmax(0,1fr)}   /* half the page: bars above the card donut */
+.ps-layout .bu-project{margin:0}
+.ps-sprint{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.ps-sprint .bu-sub{margin:0}
+.bu-project-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bu-project-head h2{margin:0 12px 0 0}
+.bu-select-sm{font-size:14px}
+.bu-proj-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:20px}
+@media (max-width:900px){.bu-proj-grid{grid-template-columns:1fr}}
 .bu-nonwork{fill:rgba(128,128,128,.22);pointer-events:none}
 
 .bu-total-split{display:block;margin-top:2px;font-size:12px;color:#f5a45d}

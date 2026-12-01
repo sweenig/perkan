@@ -1929,8 +1929,164 @@ class CardPageTests(Base):
         self.assertIn("'/card/' + encodeURIComponent(card.id)", self.c.get('/static/list.js').data.decode())
         self.assertIn('/card/${encodeURIComponent(card.id)}', self.c.get('/static/sprints.js').data.decode())
 
-    def test_about_version_is_bumped(self):
-        self.assertIn(b'Version 1.26', self.c.get('/settings').data)
+    def test_about_version_comes_from_the_version_file(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'VERSION')) as f:
+            version = f.read().strip()
+        self.assertRegex(version, r'^\d+\.\d+$')
+        self.assertIn(('Version ' + version).encode(), self.c.get('/settings').data)
+
+
+class ProjectSummaryTests(Base):
+    """Project summary on the burn-up page, checked against a hand calculation (times are UTC; PERKAN_TZ is unset).
+
+    Project Alpha, 'doing' counts as work:
+      A  doing 11-02 09:00-12:00 (180), then 11-03 22:00-11-04 02:00 (120 + 120)  -> 420
+      B  doing 11-09 10:00-11:00 (60), then done                                  -> 60, completed
+      D  only a backfill history row                                              -> unknown (None)
+    Another project's card and a card with no project are never counted.
+    """
+    NOW = datetime.datetime(2026, 11, 20, 12, 0, tzinfo=datetime.timezone.utc)
+
+    def history(self, cid, rows):
+        with db.write() as conn:
+            conn.execute('DELETE FROM card_history WHERE card_id = ?', (cid,))
+            prev = None
+            for col, at, source in rows:
+                conn.execute('INSERT INTO card_history (card_id, from_column, to_column, at, source) VALUES (?,?,?,?,?)',
+                             (cid, prev, col, at.replace(' ', 'T') + ':00Z', source))
+                prev = col
+
+    def card(self, title, project='Alpha', rows=()):
+        cid = self.post(title=title, column='todo')['id']
+        with db.write() as conn:
+            conn.execute('UPDATE cards SET project = ? WHERE id = ?', (project, cid))
+        if rows:
+            self.history(cid, rows)
+        return cid
+
+    def summary(self, project='Alpha', **kw):
+        with db.read() as conn:
+            return db.project_summary(conn, project, now=self.NOW, **kw)
+
+    def setUp(self):
+        super().setUp()
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        with db.write() as conn:
+            conn.execute("INSERT OR REPLACE INTO projects (name, color) VALUES ('Alpha', '#112233')")
+            conn.execute("INSERT OR REPLACE INTO projects (name, color) VALUES ('Beta', '#445566')")
+        P = 'api'
+        self.a = self.card('A', rows=[('todo', '2026-11-01 08:00', P), ('doing', '2026-11-02 09:00', P), ('todo', '2026-11-02 12:00', P),
+                                      ('doing', '2026-11-03 22:00', P), ('todo', '2026-11-04 02:00', P)])
+        self.b = self.card('B', rows=[('todo', '2026-11-01 08:00', P), ('doing', '2026-11-09 10:00', P), ('done', '2026-11-09 11:00', P)])
+        self.d = self.card('D', rows=[('done', '2026-10-30 00:00', 'backfill')])
+        self.card('Other project', project='Beta', rows=[('todo', '2026-11-01 08:00', P), ('doing', '2026-11-05 09:00', P), ('done', '2026-11-05 10:00', P)])
+        self.card('No project', project=None, rows=[('todo', '2026-11-01 08:00', P), ('doing', '2026-11-05 09:00', P), ('done', '2026-11-05 10:00', P)])
+
+    def test_daily_buckets_run_from_first_to_last_work_without_gaps(self):
+        out = self.summary()
+        self.assertEqual((out['first'], out['last']), ('2026-11-02', '2026-11-09'))
+        self.assertEqual([(b['start'], b['minutes']) for b in out['buckets']],
+                         [('2026-11-02', 180), ('2026-11-03', 120), ('2026-11-04', 120), ('2026-11-05', 0), ('2026-11-06', 0),
+                          ('2026-11-07', 0), ('2026-11-08', 0), ('2026-11-09', 60)])
+        self.assertEqual(out['total_minutes'], 480)
+        self.assertEqual(out['total_minutes'], sum(b['minutes'] for b in out['buckets']))
+
+    def test_week_and_month_buckets(self):
+        self.assertEqual([(b['start'], b['minutes']) for b in self.summary(bucket='week')['buckets']],
+                         [('2026-11-02', 420), ('2026-11-09', 60)])      # weeks start on Monday
+        self.assertEqual([(b['label'], b['minutes']) for b in self.summary(bucket='month')['buckets']], [('2026-11', 480)])
+
+    def test_cards_carry_their_minutes_and_unknown_is_not_zero(self):
+        cards = {c['title']: c for c in self.summary()['cards']}
+        self.assertEqual(set(cards), {'A', 'B', 'D'})
+        self.assertEqual((cards['A']['minutes'], cards['B']['minutes']), (420, 60))
+        self.assertIsNone(cards['D']['minutes'])
+        with db.write() as conn:
+            conn.execute("UPDATE cards SET column_id = 'done' WHERE id = ?", (self.b,))
+            done_title = conn.execute("SELECT title FROM columns WHERE id = 'done'").fetchone()['title']
+        self.assertEqual({c['title']: c for c in self.summary()['cards']}['B']['column'], done_title)
+        self.assertEqual(cards['A']['column'], 'To Do')
+        self.assertEqual(cards['B']['completed_at'], '2026-11-09T11:00:00Z')
+        self.assertIsNone(cards['A']['completed_at'])
+        with db.read() as conn:     # the same number the card page shows
+            self.assertEqual(cards['A']['minutes'], db.card_time_in_columns(conn, self.a, now=self.NOW)['work_minutes'])
+
+    def test_top_cards_are_capped_at_25_with_the_rest_as_other(self):
+        for i in range(27):
+            self.card(f'X{i:02d}', rows=[('todo', '2026-11-10 08:00', 'api'), ('doing', '2026-11-10 09:00', 'api'), ('todo', '2026-11-10 09:01', 'api')])
+        top = self.summary()['top']
+        self.assertEqual(len(top), 26)
+        self.assertEqual([t['title'] for t in top[:2]], ['A', 'B'])
+        self.assertEqual((top[-1]['title'], top[-1]['id'], top[-1]['minutes'], top[-1]['cards']), ('Other', None, 4, 4))
+        self.assertEqual(sum(t['minutes'] for t in top), self.summary()['total_minutes'])
+
+    def test_hiding_non_working_time_folds_weekend_work_into_the_next_working_day(self):
+        self.card('Sat', rows=[('todo', '2026-11-06 08:00', 'api'), ('doing', '2026-11-07 10:00', 'api'), ('todo', '2026-11-07 11:00', 'api')])
+        shown = self.summary(hide_non_working='false')
+        self.assertEqual(len(shown['buckets']), 8)
+        self.assertEqual(dict((b['start'], b['minutes']) for b in shown['buckets'])['2026-11-07'], 60)
+        hidden = self.summary(hide_non_working='true')
+        got = dict((b['start'], b['minutes']) for b in hidden['buckets'])
+        self.assertEqual(list(got), ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-09'])
+        self.assertEqual(got['2026-11-09'], 60 + 60)           # Monday's own hour plus Saturday's
+        self.assertEqual((hidden['hide_non_working'], hidden['hidden_days']), (True, 2))
+        self.assertEqual(sum(got.values()), hidden['total_minutes'])
+        week = self.summary(bucket='week', hide_non_working='true')      # weeks and months are never thinned
+        self.assertEqual((week['hide_non_working'], week['hidden_days']), (False, 0))
+        self.assertIn('true', self.c.get('/api/project-summary?project=Alpha&hide_non_working=true').get_data(as_text=True))
+
+    def test_series_stack_each_card_into_the_bar_height(self):
+        out = self.summary()
+        by = {s['title']: s['minutes'] for s in out['series']}
+        self.assertEqual([s['title'] for s in out['series']], ['A', 'B'])        # the donut's cards, biggest first; D has no time
+        self.assertEqual(by['A'], [180, 120, 120, 0, 0, 0, 0, 0])
+        self.assertEqual(by['B'], [0, 0, 0, 0, 0, 0, 0, 60])
+        self.assertEqual([a + b for a, b in zip(by['A'], by['B'])], [b['minutes'] for b in out['buckets']])
+        week = {s['title']: s['minutes'] for s in self.summary(bucket='week')['series']}
+        self.assertEqual((week['A'], week['B']), ([420, 0], [0, 60]))
+
+    def test_series_beyond_the_top_25_are_one_other_series_and_survive_hiding(self):
+        for i in range(27):
+            self.card(f'X{i:02d}', rows=[('todo', '2026-11-07 08:00', 'api'), ('doing', '2026-11-07 09:00', 'api'), ('todo', '2026-11-07 09:01', 'api')])
+        out = self.summary(hide_non_working='true')           # the Saturday time lands on Monday 11-09
+        self.assertEqual(len(out['series']), 26)
+        other = out['series'][-1]
+        self.assertEqual((other['title'], other['id']), ('Other', None))
+        self.assertEqual(other['minutes'][-1], 4)             # 29 cards in all minus 25 shown
+        for i, b in enumerate(out['buckets']):
+            self.assertAlmostEqual(sum(s['minutes'][i] for s in out['series']), b['minutes'], delta=3)   # rounding only
+        self.assertEqual(sum(sum(s['minutes']) for s in out['series']), out['total_minutes'])
+
+    def test_a_project_without_work_has_no_buckets(self):
+        out = self.summary(project='Nothing here')
+        self.assertEqual((out['first'], out['buckets'], out['top'], out['cards'], out['total_minutes']), (None, [], [], [], 0))
+
+    def test_endpoint(self):
+        out = self.get('/api/project-summary?project=Alpha&bucket=week')
+        self.assertEqual((out['project'], out['color'], out['bucket']), ('Alpha', '#112233', 'week'))
+        self.assertEqual(self.c.get('/api/project-summary').status_code, 400)
+        self.assertEqual(self.c.get('/api/project-summary?project=Alpha&bucket=year').status_code, 400)
+
+    def test_page_has_the_project_section(self):
+        html = self.c.get('/projectsummary').data
+        self.assertIn(b'id="buProjSel"', html)
+        self.assertIn(b'data-bucket="week"', html)
+        self.assertIn(b'id="buPie"', html)                          # the sprint's time-by-project donut lives here too
+        burnup = self.c.get('/burnup').data
+        self.assertNotIn(b'buProjSel', burnup)
+        self.assertNotIn(b'id="buPie"', burnup)
+        self.assertLess(burnup.index(b'id="buChart"'), burnup.index(b'id="buCardsSection"'))   # time per card sits to the right
+        self.assertIn(b'<aside class="bu-summary" aria-label="Time per card">', burnup)
+        for page in ('/', '/list', '/sprints', '/burnup', '/projectsummary', '/settings'):
+            self.assertIn(b'href="/projectsummary"' if page != '/projectsummary' else b'Projects', self.c.get(page).data)
+        js = self.c.get('/static/projectsummary.js').get_data(as_text=True)
+        self.assertIn('onClick: (_e, els) => { if (els.length) pickProject(', js)        # donut slices select the project
+        self.assertIn('onClick: (_e, item) => pickProject(', js)                         # so do legend items
+        self.assertIn("a.href = `/card/${encodeURIComponent(c.id)}`", js)                 # each card title links to its page
+        self.assertIn("stacked: true", js)                                                # bars stack the cards
+        self.assertIn("localStorage.setItem(DONUT_KEY", js)                               # the hide-donut choice is kept
+        self.assertIn(b'id="buProjDonutBtn"', html)
+        self.assertIn("projSort = { key: 'completed', dir: 'desc' }", js)      # the card table sorts, newest completion first
 
 
 if __name__ == '__main__':

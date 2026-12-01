@@ -1066,6 +1066,129 @@ def _overlap_minutes(segments, lo, hi):
     return total
 
 
+def project_summary(conn, project, bucket='day', now=None, hide_non_working=None):
+    """Time spent on every card of `project`, for the burn-up page's project summary.
+
+    Minutes are the same measure as a card's work_minutes (time in columns marked counts_as_work, from the
+    card's observed history); cards cannot be told apart by sprint here, so all of a card's working time counts.
+    `buckets` has one row per local day, ISO week (starting Monday) or month, {start, label, minutes}, with no
+    gaps from the earliest to the latest day any work was done; `first`/`last` are those local days (None when
+    there is no work). `cards` is every card of the project with `minutes` (None when its time is unknown, never
+    0), its column, sprint and completed date; `series` stacks the bars: one row per card of `top` (same order) plus
+    "Other", each with `minutes` aligned to `buckets`, so the series add up to the bar heights (give or take
+    rounding); `top` is the donut: the 25 cards with most minutes plus one
+    "Other" row for the rest. `total_minutes` is the sum of the known card minutes, equal to the sum of the buckets.
+
+    hide_non_working (default: the saved setting) applies to daily buckets only: days that are off in the working
+    week or listed as holidays get no bar, and the time tracked on them is added to the next working day's bar (or,
+    after the last working day, to that day's), so the bars still add up to total_minutes. `hidden_days` counts them.
+    """
+    if bucket not in ('day', 'week', 'month'):
+        raise SprintError("bucket must be 'day', 'week' or 'month'")
+    now = now or datetime.now(timezone.utc)
+    zone = _local_zone()
+    work_cols = {r['id'] for r in conn.execute('SELECT id FROM columns WHERE counts_as_work = 1')}
+    col_titles = {r['id']: r['title'] for r in conn.execute('SELECT id, title FROM columns')}
+    sprint_names = {r['id']: r['name'] for r in conn.execute('SELECT id, name FROM sprints')}
+    rows = conn.execute('SELECT id, title, column_id, sprint_id FROM cards WHERE project = ? ORDER BY ord', (project,)).fetchall()
+    dates = card_dates(conn, [r['id'] for r in rows])
+    per_day, card_days, cards = {}, {}, []
+    for r in rows:
+        hist = conn.execute('SELECT to_column, at, source FROM card_history WHERE card_id = ? ORDER BY id', (r['id'],)).fetchall()
+        stays = _stays(hist, now)
+        completed = (dates.get(r['id']) or (None, None, None))[1]
+        card = {'id': r['id'], 'title': r['title'], 'column': col_titles.get(r['column_id'], r['column_id']),
+                'sprint': sprint_names.get(r['sprint_id']), 'completed_at': completed, 'minutes': None}
+        cards.append(card)
+        if stays is None:
+            continue
+        seconds = 0.0
+        for col, a, b in stays:
+            if col not in work_cols or b <= a:
+                continue
+            seconds += (b - a).total_seconds()
+            day = a.astimezone(zone).date()
+            while True:        # split the stay at local midnights
+                edge = _midnight(day + timedelta(days=1), zone)
+                end = min(b, edge)
+                start = max(a, _midnight(day, zone))
+                mins = (end - start).total_seconds() / 60.0
+                per_day[day] = per_day.get(day, 0.0) + mins
+                mine = card_days.setdefault(r['id'], {})
+                mine[day] = mine.get(day, 0.0) + mins
+                if end >= b:
+                    break
+                day += timedelta(days=1)
+        card['minutes'] = round(seconds / 60.0)
+    cards.sort(key=lambda c: (-(c['minutes'] or 0), c['title'].lower()))
+
+    def key(d):
+        if bucket == 'week':
+            return d - timedelta(days=d.weekday())
+        return d.replace(day=1) if bucket == 'month' else d
+
+    def following(k):
+        if bucket == 'month':
+            return (k.replace(day=28) + timedelta(days=4)).replace(day=1)
+        return k + timedelta(days=7 if bucket == 'week' else 1)
+
+    calendar = get_calendar(conn)
+    hide = (calendar['hide_non_working'] if hide_non_working is None else is_true(hide_non_working)) and bucket == 'day'
+    holidays = {r['date'] for r in conn.execute('SELECT date FROM holidays')}
+
+    def is_working(d):
+        return calendar['week'][d.weekday()]['on'] and d.isoformat() not in holidays
+
+    worked = [c for c in cards if c['minutes']]
+    shown = [c['id'] for c in worked[:25]]                 # the same cards as the donut; the rest are one "Other" series
+    sums, card_sums = {}, {}                              # bucket start -> minutes, and card id -> bucket start -> minutes
+    for cid, days in card_days.items():
+        for d, m in days.items():
+            card_sums.setdefault(cid, {})[key(d)] = card_sums.get(cid, {}).get(key(d), 0.0) + m
+            sums[key(d)] = sums.get(key(d), 0.0) + m
+    buckets, hidden = [], 0
+    series_raw = {cid: [] for cid in card_sums}            # per card, one value per bucket
+    first = last = None
+    if per_day:
+        first, last = min(per_day), max(per_day)
+        if hide and not any(is_working(first + timedelta(days=i)) for i in range((last - first).days + 1)):
+            hide = False       # nothing would be left to show
+        k, carry, carry_cards = key(first), 0.0, {}
+        while k <= last:
+            if hide and not is_working(k):
+                hidden += 1
+                carry += sums.get(k, 0.0)
+                for cid in card_sums:
+                    carry_cards[cid] = carry_cards.get(cid, 0.0) + card_sums[cid].get(k, 0.0)
+            else:
+                buckets.append({'start': k.isoformat(), 'label': k.strftime('%Y-%m') if bucket == 'month' else k.isoformat(),
+                                'minutes': sums.get(k, 0.0) + carry})
+                for cid in card_sums:
+                    series_raw[cid].append(card_sums[cid].get(k, 0.0) + carry_cards.get(cid, 0.0))
+                carry, carry_cards = 0.0, {}
+            k = following(k)
+        if carry:
+            buckets[-1]['minutes'] += carry
+            for cid in card_sums:
+                series_raw[cid][-1] += carry_cards.get(cid, 0.0)
+        for b in buckets:
+            b['minutes'] = round(b['minutes'])
+    titles = {c['id']: c['title'] for c in cards}
+    series = [{'id': cid, 'title': titles[cid], 'minutes': [round(v) for v in series_raw.get(cid, [])]} for cid in shown]
+    others = [cid for cid in series_raw if cid not in shown]
+    if others and buckets:
+        series.append({'id': None, 'title': 'Other', 'minutes': [round(sum(series_raw[cid][i] for cid in others)) for i in range(len(buckets))]})
+    top = [{'id': c['id'], 'title': c['title'], 'minutes': c['minutes']} for c in worked[:25]]
+    rest = sum(c['minutes'] for c in worked[25:])
+    if rest:
+        top.append({'id': None, 'title': 'Other', 'minutes': rest, 'cards': len(worked) - 25})
+    color = conn.execute('SELECT color FROM projects WHERE name = ?', (project,)).fetchone()
+    return {'project': project, 'color': color['color'] if color else None, 'bucket': bucket, 'tz': getattr(zone, 'key', 'UTC'),
+            'as_of': _iso(now), 'first': first.isoformat() if first else None, 'last': last.isoformat() if last else None,
+            'hide_non_working': hide, 'hidden_days': hidden,
+            'total_minutes': sum(c['minutes'] or 0 for c in cards), 'buckets': buckets, 'series': series, 'top': top, 'cards': cards}
+
+
 def sprint_burnup(conn, sprint_id, now=None, step='day', hide_non_working=None):
     """Cumulative minutes spent on a sprint's cards, per day, for the burn-up page.
 
