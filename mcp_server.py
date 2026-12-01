@@ -162,6 +162,14 @@ def _tool_add_card_note(args):
     return _api('POST', f"/api/card/{args.get('id', '')}/notes", {'text': args.get('text')})
 
 
+def _tool_update_card_note(args):
+    return _api('PUT', f"/api/card/{args.get('id', '')}/notes/{args.get('note_id', '')}", {'text': args.get('text')})
+
+
+def _tool_delete_card_note(args):
+    return _api('DELETE', f"/api/card/{args.get('id', '')}/notes/{args.get('note_id', '')}")
+
+
 def _tool_get_card_stats(args):
     return _api('GET', _with_query('/api/stats', args, ['project', 'sprint', 'created_since', 'completed_since', 'cards']))
 
@@ -273,8 +281,19 @@ TOOLS = [
     ('add_card_note', "Append a timestamped progress note to a card without resending its description. Returns the "
                       "card id and the new note ({id, at, text, source}), not the card. Notes are listed under "
                       "'notes' in get_card_history and shown on the card. Use it instead of update_card for progress "
-                      "notes; notes cannot be edited or deleted.",
+                      "notes. A wrong note can be corrected with update_card_note or removed with delete_card_note.",
      _obj({'id': _STR, 'text': dict(_STR, description='The note text.')}, ['id', 'text']), _tool_add_card_note),
+    ('update_card_note', "Replace the text of a progress note. The note keeps its id, original time and source; "
+                         "edited_at is set to now and shown with the note. Get note ids from get_card_history "
+                         "('notes') or add_card_note. Returns the card id and the updated note.",
+     _obj({'id': _STR, 'note_id': dict(_STR, description="The note's id (a number, from get_card_history).",
+                                       type=['integer', 'string']),
+           'text': dict(_STR, description='The new note text.')}, ['id', 'note_id', 'text']), _tool_update_card_note),
+    ('delete_card_note', "Delete a progress note from a card. The note is removed completely and nothing of it is "
+                         "kept; the card's column history is not affected. Get note ids from get_card_history "
+                         "('notes'). Returns the card id and the deleted note id.",
+     _obj({'id': _STR, 'note_id': dict(_STR, description="The note's id (a number, from get_card_history).",
+                                       type=['integer', 'string'])}, ['id', 'note_id']), _tool_delete_card_note),
     ('get_card_stats', 'Durations in days per card plus summaries (n, avg, median, min, max). backlog_days = '
                        'created to started; work_days = started to completed; lead_days = created to completed; '
                        'in_column_days = time in the current column for cards not in a done column '

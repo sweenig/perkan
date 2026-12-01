@@ -25,7 +25,7 @@ DATA_DIR = os.environ.get('PERKAN_DATA_DIR') or os.path.join(os.path.dirname(__f
 DB_FILE = os.path.join(DATA_DIR, 'perkan.db')
 LEGACY_JSON = os.path.join(DATA_DIR, 'kanban.json')
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 ORDER_STEP = 1_000_000.0
 MIN_GAP = 1e-3   # below this, neighbouring order values are renumbered to make room
 
@@ -108,7 +108,8 @@ CREATE TABLE IF NOT EXISTS card_notes (
     card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
     at      TEXT NOT NULL,
     text    TEXT NOT NULL,
-    source  TEXT NOT NULL DEFAULT 'api'
+    source  TEXT NOT NULL DEFAULT 'api',
+    edited_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_card_notes_card ON card_notes(card_id, id);
 
@@ -397,9 +398,32 @@ def add_card_note(conn, card_id, text, source='api'):
     return {'id': cur.lastrowid, 'at': at, 'text': text, 'source': source}
 
 
+def _note_dict(row):
+    note = dict(row)
+    if not note.get('edited_at'):
+        note.pop('edited_at', None)      # only an edited note carries edited_at
+    return note
+
+
 def card_notes(conn, card_id):
-    return [dict(r) for r in conn.execute(
-        'SELECT id, at, text, source FROM card_notes WHERE card_id = ? ORDER BY id', (card_id,))]
+    return [_note_dict(r) for r in conn.execute(
+        'SELECT id, at, text, source, edited_at FROM card_notes WHERE card_id = ? ORDER BY id', (card_id,))]
+
+
+def update_card_note(conn, card_id, note_id, text):
+    """Replace a note's text. The id, time and source stay; edited_at records the edit. None if there is no such note."""
+    edited_at = now_iso()
+    cur = conn.execute('UPDATE card_notes SET text = ?, edited_at = ? WHERE id = ? AND card_id = ?',
+                       (text, edited_at, note_id, card_id))
+    if not cur.rowcount:
+        return None
+    return _note_dict(conn.execute('SELECT id, at, text, source, edited_at FROM card_notes WHERE id = ?',
+                                   (note_id,)).fetchone())
+
+
+def delete_card_note(conn, card_id, note_id):
+    """Remove a note entirely (no audit entry is kept). False if there is no such note on this card."""
+    return conn.execute('DELETE FROM card_notes WHERE id = ? AND card_id = ?', (note_id, card_id)).rowcount > 0
 
 
 # ---------------------------------------------------------------- column-change history
@@ -725,7 +749,7 @@ def replace_board(conn, board):
         'SELECT card_id, from_column, to_column, at, source FROM card_history ORDER BY id')]
     kept_sprint = [tuple(r) for r in conn.execute(
         'SELECT card_id, from_sprint, to_sprint, at, source FROM card_sprint_history ORDER BY id')]
-    kept_notes = [tuple(r) for r in conn.execute('SELECT card_id, at, text, source FROM card_notes ORDER BY id')]
+    kept_notes = [tuple(r) for r in conn.execute('SELECT card_id, at, text, source, edited_at FROM card_notes ORDER BY id')]
     created = {r['id']: r['created_at'] for r in conn.execute('SELECT id, created_at FROM cards')}
     conn.execute('DELETE FROM card_notes')
     conn.execute('DELETE FROM card_links')
@@ -760,7 +784,7 @@ def replace_board(conn, board):
     conn.executemany(
         'INSERT INTO card_sprint_history (card_id, from_sprint, to_sprint, at, source) VALUES (?,?,?,?,?)',
         [h for h in kept_sprint if h[0] in new_ids])
-    conn.executemany('INSERT INTO card_notes (card_id, at, text, source) VALUES (?,?,?,?)',
+    conn.executemany('INSERT INTO card_notes (card_id, at, text, source, edited_at) VALUES (?,?,?,?,?)',
                      [n for n in kept_notes if n[0] in new_ids])
     backfill_done_dates(conn)
 
@@ -1632,6 +1656,13 @@ def _migrate_14_to_15(conn):
     logger.info('Migrated schema v14 -> v15: added card_notes')
 
 
+def _migrate_15_to_16(conn):
+    """v16 adds card_notes.edited_at: set when a note's text is edited."""
+    if 'edited_at' not in {r['name'] for r in conn.execute('PRAGMA table_info(card_notes)')}:
+        conn.execute('ALTER TABLE card_notes ADD COLUMN edited_at TEXT')
+    logger.info('Migrated schema v15 -> v16: added card_notes.edited_at')
+
+
 def init(normalize, default_board):
     """Create or upgrade the database; on first run import kanban.json (or seed a blank board).
 
@@ -1653,7 +1684,7 @@ def init(normalize, default_board):
         version = conn.execute('PRAGMA user_version').fetchone()[0]
         if version >= SCHEMA_VERSION:
             return
-        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14):
+        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
             if version == 1:
                 _migrate_1_to_2(conn)
             if version <= 2:
@@ -1680,7 +1711,9 @@ def init(normalize, default_board):
                 _migrate_12_to_13(conn)
             if version <= 13:
                 _migrate_13_to_14(conn)
-            _migrate_14_to_15(conn)
+            if version <= 14:
+                _migrate_14_to_15(conn)
+            _migrate_15_to_16(conn)
         else:
             if os.path.exists(LEGACY_JSON):
                 with open(LEGACY_JSON, 'r', encoding='utf-8') as f:

@@ -83,6 +83,15 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 #cardEditModal .modal-content{max-height:90vh;overflow-y:auto;box-sizing:border-box;padding-bottom:0}
 #cardEditModal .modal-content .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;position:sticky;bottom:0;background:#0f0f18;padding:10px 0 18px;z-index:1}
 #cardEditModal .timeline-list.notes-list{max-height:220px}
+.timeline-list .tl-edited{margin-left:8px;color:#b78ef5;font-size:11px}
+.timeline-list .note-tools{margin-left:8px;opacity:0;transition:opacity 0.15s ease}
+.timeline-list li:hover .note-tools,.timeline-list li:focus-within .note-tools{opacity:1}
+.timeline-list .note-tools button{border:0;background:transparent;cursor:pointer;font-size:12px;padding:0 3px;border-radius:4px}
+.timeline-list .note-tools button:hover{background:rgba(255,255,255,0.1)}
+.note-edit-area{display:block;width:100%;box-sizing:border-box;min-height:70px;margin-top:4px;padding:6px 8px;background:#0f0f18;color:#e6e8ee;border:1px solid #3a3a52;border-radius:6px;font:inherit}
+.note-edit-actions{margin-top:4px}
+.note-add{margin:4px 0 8px}
+.note-add-area{display:block;width:100%;box-sizing:border-box;min-height:48px;margin-bottom:4px;padding:6px 8px;background:#0f0f18;color:#e6e8ee;border:1px solid #3a3a52;border-radius:6px;font:inherit}
 .delete-btn{background-color:#d62728;color:#fff;border:0;padding:6px 12px;border-radius:4px;cursor:pointer}
 .delete-btn:hover{background-color:#b71c1c}
 

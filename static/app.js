@@ -1069,9 +1069,14 @@ async function renderCardTimeline(card, isNew){
       `<li><span class="tl-at">${fmtDateTime(e.at)}</span> ${e.from ? name(e.from) + ' → ' : 'Created in '}${name(e.to)}` +
       `<span class="tl-src">${escapeHtml(e.source)}</span></li>`).join('');
     const notes = (h.notes || []).map(n =>
-      `<li><span class="tl-at">${fmtDateTime(n.at)}</span> ${escapeHtml(n.text)}<span class="tl-src">${escapeHtml(n.source)}</span></li>`).join('');
+      `<li data-note-id="${n.id}"><span class="tl-at">${fmtDateTime(n.at)}</span> <span class="note-text">${escapeHtml(n.text)}</span>` +
+      `<span class="tl-src">${escapeHtml(n.source)}</span>${n.edited_at ? `<span class="tl-edited" title="Edited ${escapeHtml(fmtDateTime(n.edited_at))}">edited ${escapeHtml(fmtDateTime(n.edited_at))}</span>` : ''}` +
+      `<span class="note-tools"><button type="button" class="note-edit" title="Edit this note" aria-label="Edit this note">✏️</button>` +
+      `<button type="button" class="note-del" title="Delete this note" aria-label="Delete this note">🗑️</button></span></li>`).join('');
     box.innerHTML = `
-      ${notes ? `<div class="timeline-header"><span>Notes</span></div><ul class="timeline-list notes-list">${notes}</ul>` : ''}
+      <div class="timeline-header"><span>Notes</span></div>
+      <div class="note-add"><textarea class="note-add-area" rows="2" placeholder="Add a note…" aria-label="New note"></textarea> <button type="button" class="note-add-btn">Add note</button></div>
+      ${notes ? `<ul class="timeline-list notes-list">${notes}</ul>` : ''}
       <div class="timeline-header"><span>Timeline</span></div>
       <div class="timeline-dates">
         <span>Created: <b>${h.created_at ? fmtDay(h.created_at) : '—'}</b></span>
@@ -1082,7 +1087,68 @@ async function renderCardTimeline(card, isNew){
       ${timeInColumnsHtml(h.time_in_columns)}
       ${rows ? `<ul class="timeline-list">${rows}</ul>` : '<small class="link-hint">No column changes recorded yet.</small>'}`;
     box.style.display = '';
+    wireNoteTools(box, card);
+    wireNoteAdd(box, card);
   } catch(err) { /* history is informational; the modal works without it */ }
+}
+// "Add note" in the edit modal: POST /api/card/<id>/notes, then redraw the notes. Ctrl+Enter adds too.
+function wireNoteAdd(box, card){
+  const area = box.querySelector('.note-add-area');
+  const btn = box.querySelector('.note-add-btn');
+  const submit = async () => {
+    const text = area.value.trim();
+    if(!text){ area.focus(); return; }
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/card/' + encodeURIComponent(card.id) + '/notes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text})});
+      if(!res.ok){
+        let why = res.statusText;
+        try { why = (await res.json()).error || why; } catch(e) { /* keep the status text */ }
+        alert('Could not add the note: ' + why);
+        return;
+      }
+      await renderCardTimeline(card, false);
+    } finally { btn.disabled = false; }
+  };
+  btn.addEventListener('click', submit);
+  area.addEventListener('keydown', e => { if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); submit(); } });
+}
+// Edit and delete buttons on the notes in the edit modal: PUT/DELETE /api/card/<id>/notes/<note id>, then redraw.
+function wireNoteTools(box, card){
+  const noteUrl = li => '/api/card/' + encodeURIComponent(card.id) + '/notes/' + li.dataset.noteId;
+  const report = async res => {
+    let why = res.statusText;
+    try { why = (await res.json()).error || why; } catch(e) { /* keep the status text */ }
+    alert('Could not change the note: ' + why);
+  };
+  box.querySelectorAll('li[data-note-id]').forEach(li => {
+    li.querySelector('.note-del').addEventListener('click', async () => {
+      if(!confirm('Delete this note? It is removed completely.')) return;
+      const res = await fetch(noteUrl(li), {method: 'DELETE'});
+      if(!res.ok){ await report(res); return; }
+      renderCardTimeline(card, false);
+    });
+    li.querySelector('.note-edit').addEventListener('click', () => {
+      const textEl = li.querySelector('.note-text');
+      const area = document.createElement('textarea');
+      area.className = 'note-edit-area';
+      area.value = textEl.textContent;
+      const row = document.createElement('div');
+      row.className = 'note-edit-actions';
+      row.innerHTML = '<button type="button" class="note-save">Save</button> <button type="button" class="note-cancel">Cancel</button>';
+      textEl.replaceWith(area);
+      li.appendChild(row);
+      area.focus();
+      row.querySelector('.note-cancel').addEventListener('click', () => { area.replaceWith(textEl); row.remove(); });
+      row.querySelector('.note-save').addEventListener('click', async () => {
+        const text = area.value.trim();
+        if(!text){ alert('A note cannot be empty. Use delete to remove it.'); return; }
+        const res = await fetch(noteUrl(li), {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text})});
+        if(!res.ok){ await report(res); return; }
+        renderCardTimeline(card, false);
+      });
+    });
+  });
 }
 async function openCardEditModal(card, isNew = false){
   if(!latestBoard){

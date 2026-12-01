@@ -44,3 +44,17 @@
 .card-page-history .tl-src{color:#6f748a;margin-left:8px;font-size:11px}
 .card-page-history .card-page-dates{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:#aab}
 .card-page-note{white-space:pre-wrap}
+.card-page-note-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card-page-note-edited{font-size:11px;color:#b78ef5}
+.card-page-note-tools{margin-left:auto;display:inline-flex;gap:2px;opacity:0;transition:opacity .15s ease}
+.card-page-notes-list li:hover .card-page-note-tools,.card-page-notes-list li:focus-within .card-page-note-tools{opacity:1}
+.card-page-note-tools button{border:0;background:transparent;cursor:pointer;font-size:13px;padding:2px 4px;border-radius:4px}
+.card-page-note-tools button:hover{background:rgba(255,255,255,.1)}
+.card-page-note-edit{width:100%;box-sizing:border-box;min-height:90px;margin-top:4px;padding:6px 8px;background:#0f0f18;color:#e6e8ee;border:1px solid #3a3a52;border-radius:6px;font:inherit}
+.card-page-note-edit-actions{display:flex;gap:8px;margin-top:6px}
+.card-page-note-edit-actions button{padding:5px 10px;border-radius:6px;border:1px solid #3a3a52;background:#1b1b2a;color:#e6e8ee;cursor:pointer}
+.card-page-note-edit-actions .card-page-save{background:#5b2e8a;border-color:#b78ef5}
+.card-page-note-add{margin-bottom:10px;display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px}
+.card-page-note-add textarea{flex:1 1 100%;min-height:54px;resize:vertical;box-sizing:border-box;padding:6px 8px;background:#0f0f18;color:#e6e8ee;border:1px solid #2a2a3a;border-radius:6px;font:inherit}
+.card-page-note-add button{padding:6px 12px;border-radius:6px;border:1px solid #3a3a52;background:#1b1b2a;color:#e6e8ee;cursor:pointer}
+.card-page-note-add .card-page-save{background:#5b2e8a;border-color:#b78ef5}

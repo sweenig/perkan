@@ -374,6 +374,122 @@ class CardNoteTests(Base):
         self.assertEqual(res['note']['source'], 'mcp')
         self.assertEqual(res['id'], 't1')
 
+    # ---- edit and delete
+    def edit_note(self, card_id, note_id, text):
+        return self.c.put(f'/api/card/{card_id}/notes/{note_id}', json={'text': text})
+
+    def test_edit_keeps_id_time_and_source_and_sets_edited_at(self):
+        note = self.note('t1', 'first draft').get_json()['note']
+        self.assertNotIn('edited_at', note)                           # only an edited note carries it
+        r = self.edit_note('t1', note['id'], '  better text ')
+        self.assertEqual(r.status_code, 200, r.data)
+        body = r.get_json()
+        self.assertEqual(set(body), {'id', 'note'})
+        edited = body['note']
+        self.assertEqual((edited['id'], edited['at'], edited['source']), (note['id'], note['at'], note['source']))
+        self.assertEqual(edited['text'], 'better text')
+        self.assertRegex(edited['edited_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        listed = self.get('/api/card/t1/history')['notes']
+        self.assertEqual([(n['id'], n['text']) for n in listed], [(note['id'], 'better text')])
+        self.assertIn('edited_at', listed[0])
+
+    def test_edit_errors(self):
+        note = self.note('t1', 'x').get_json()['note']
+        self.assertEqual(self.edit_note('t1', note['id'], '   ').status_code, 400)
+        self.assertEqual(self.c.put(f"/api/card/t1/notes/{note['id']}", json={}).status_code, 400)
+        self.assertEqual(self.edit_note('t1', 99999, 'y').status_code, 404)
+        self.assertEqual(self.edit_note('t2', note['id'], 'y').status_code, 404)    # a note of another card
+        self.assertEqual(self.get('/api/card/t1/history')['notes'][0]['text'], 'x')
+
+    def test_delete_removes_the_note_completely(self):
+        a = self.note('t1', 'wrong').get_json()['note']
+        b = self.note('t1', 'right').get_json()['note']
+        r = self.c.delete(f"/api/card/t1/notes/{a['id']}")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.get_json(), {'id': 't1', 'deleted': a['id']})
+        self.assertEqual([n['text'] for n in self.get('/api/card/t1/history')['notes']], ['right'])
+        with db.read() as conn:                                      # no audit row is kept
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM card_notes WHERE id = ?', (a['id'],)).fetchone()[0], 0)
+        self.assertEqual(self.c.delete(f"/api/card/t1/notes/{a['id']}").status_code, 404)
+        self.assertEqual(self.c.delete(f"/api/card/t2/notes/{b['id']}").status_code, 404)   # not this card's note
+        self.assertEqual(len(self.get('/api/card/t1/history')['notes']), 1)
+
+    def test_edited_at_survives_merge_import(self):
+        note = self.note('t1', 'old').get_json()['note']
+        self.edit_note('t1', note['id'], 'new')
+        r = self.c.post('/api/board/import', data={'mode': 'merge', 'file': (io.BytesIO(b'{"columns": []}'), 'b.json')},
+                        content_type='multipart/form-data')
+        self.assertEqual(r.status_code, 200, r.data)
+        kept = self.get('/api/card/t1/history')['notes'][0]
+        self.assertEqual(kept['text'], 'new')
+        self.assertIn('edited_at', kept)
+
+    def test_migration_from_v15_adds_edited_at_and_keeps_notes(self):
+        import sqlite3
+        conn = sqlite3.connect(':memory:')
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE card_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, card_id TEXT NOT NULL, "
+                     "at TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'api')")
+        conn.execute("INSERT INTO card_notes (card_id, at, text, source) VALUES ('c', '2026-01-01T00:00:00Z', 'kept', 'mcp')")
+        db._migrate_15_to_16(conn)
+        db._migrate_15_to_16(conn)                                    # safe to run twice
+        row = conn.execute('SELECT text, source, edited_at FROM card_notes').fetchone()
+        self.assertEqual((row['text'], row['source'], row['edited_at']), ('kept', 'mcp', None))
+        self.assertEqual(db.SCHEMA_VERSION, 16)
+
+    def mcp(self, name, **arguments):
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                      'params': {'name': name, 'arguments': arguments}})
+        return r.get_json()['result']
+
+    def test_mcp_update_and_delete_note(self):
+        tools = {t['name']: t for t in self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+                 .get_json()['result']['tools']}
+        self.assertIn('update_card_note', tools)
+        self.assertIn('delete_card_note', tools)
+        self.assertNotIn('cannot be edited or deleted', tools['add_card_note']['description'])
+        note = self.mcp('add_card_note', id='t1', text='draft')['structuredContent']['note']
+        upd = self.mcp('update_card_note', id='t1', note_id=note['id'], text='final')['structuredContent']
+        self.assertEqual((upd['note']['id'], upd['note']['text'], upd['note']['source']), (note['id'], 'final', 'mcp'))
+        self.assertIn('edited_at', upd['note'])
+        gone = self.mcp('delete_card_note', id='t1', note_id=str(note['id']))['structuredContent']   # a string id works too
+        self.assertEqual(gone, {'id': 't1', 'deleted': note['id']})
+        self.assertEqual(self.get('/api/card/t1/history')['notes'], [])
+        self.assertTrue(self.mcp('delete_card_note', id='t1', note_id=note['id']).get('isError'))
+
+    def test_card_page_note_changes_redraw_only_the_side_panes(self):
+        js = self.c.get('/static/card.js').data.decode()
+        item = js[js.index('function noteItem'):js.index('function renderHistory')]
+        self.assertNotIn('load()', item)                    # a note edit or delete must not reload (and so wipe) the card form
+        self.assertIn('refreshSide()', item)
+        self.assertEqual(item.count('await refreshSide()'), 2)    # after an edit and after a delete
+        self.assertIn('function refreshSide', js)
+        self.assertIn('let panes = null', js)                 # not "side": render() has a local of that name (a TDZ error at load)
+        self.assertNotIn('side = {', js.replace('const side = el', ''))
+
+    def test_notes_can_be_added_from_the_card_page_and_the_edit_dialog(self):
+        js = self.c.get('/static/card.js').data.decode()
+        self.assertIn("send('POST', '/api/card/' + encodeURIComponent(cardId) + '/notes'", js)
+        self.assertIn('Add note', js)
+        self.assertIn('Add a note', js)
+        app_js = self.c.get('/static/app.js').data.decode()
+        for needle in ('wireNoteAdd', 'note-add-area', 'note-add-btn', "'/notes'", 'Add a note'):
+            self.assertIn(needle, app_js)
+
+    def test_card_page_marks_its_changes_as_coming_from_the_ui(self):
+        js = self.c.get('/static/card.js').data.decode()
+        self.assertIn("'X-Perkan-Source': 'ui'", js)
+        r = self.c.post('/api/card/t1/notes', json={'text': 'from the page'}, headers={'X-Perkan-Source': 'ui'})
+        self.assertEqual(r.get_json()['note']['source'], 'ui')
+
+    def test_ui_has_edit_and_delete_on_the_card_page_and_the_edit_dialog(self):
+        page = self.c.get('/static/card.js').data.decode()
+        for needle in ("send('PUT'", "send('DELETE'", '/notes/', 'edited_at', 'confirm('):
+            self.assertIn(needle, page)
+        app_js = self.c.get('/static/app.js').data.decode()
+        for needle in ('wireNoteTools', 'note-edit', 'note-del', 'edited_at', "method: 'DELETE'"):
+            self.assertIn(needle, app_js)
+
 
 class HistoryTests(InActiveSprint, Base):
     def test_create_records_history_but_no_dates(self):
@@ -1771,7 +1887,7 @@ class CardPageTests(Base):
 
     def test_card_page_script_reads_and_saves_every_field(self):
         js = self.c.get('/static/card.js').data.decode()
-        for needle in ("'/api/card/'", "'/history'", "method: 'PUT'", "/api/columns", "/api/sprints", "/api/projects",
+        for needle in ("'/api/card/'", "'/history'", "send('PUT'", "/api/columns", "/api/sprints", "/api/projects",
                        'showMissing', 'copyLink', 'description', 'assignee', 'links', 'meeting', 'h.notes', 'h.history'):
             self.assertIn(needle, js)
 
@@ -1780,8 +1896,8 @@ class CardPageTests(Base):
         css = self.c.get('/static/card.css').data.decode()
         self.assertIn("'card-page-layout'", js)
         self.assertIn("'card-page-notes'", js)
-        self.assertIn('renderNotes(notesAside, history)', js)
-        self.assertIn('renderHistory(historyAside, columns, history)', js)    # history is an aside below the notes
+        self.assertIn('buildNotesAside(notesAside)', js)
+        self.assertIn('renderHistory(panes.historyAside, panes.columns, h)', js)    # history is an aside below the notes
         self.assertIn('#cpDesc{height:400px', css)
         self.assertIn('grid-template-columns:minmax(0,2fr) minmax(0,1fr)', css)       # left two thirds, right third
         self.assertIn('overflow-y:auto', css)                                          # the notes pane scrolls
@@ -1795,7 +1911,7 @@ class CardPageTests(Base):
         self.assertIn('/card/${encodeURIComponent(card.id)}', self.c.get('/static/sprints.js').data.decode())
 
     def test_about_version_is_bumped(self):
-        self.assertIn(b'Version 1.22', self.c.get('/settings').data)
+        self.assertIn(b'Version 1.23', self.c.get('/settings').data)
 
 
 if __name__ == '__main__':
