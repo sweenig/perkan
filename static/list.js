@@ -187,6 +187,15 @@ function listCreateTableRow(card, index, projectMap) {
     await openCardEditModal(card);
   });
   editCell.appendChild(editBtn);
+  const openLink = document.createElement('a');
+  openLink.className = 'list-edit-btn list-open-link';
+  openLink.href = '/card/' + encodeURIComponent(card.id);
+  openLink.title = 'Open as a page';
+  openLink.setAttribute('aria-label', 'Open this card as a page');
+  openLink.draggable = false;
+  openLink.textContent = '↗';
+  openLink.addEventListener('click', (e) => e.stopPropagation());
+  editCell.appendChild(openLink);
   row.appendChild(editCell);
 
   // Drag event handlers

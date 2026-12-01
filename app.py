@@ -345,6 +345,15 @@ def settings_view():
     return render_template('settings.html')
 
 
+@app.route('/card/<card_id>')
+def card_page(card_id):
+    """One card as a full page with its own URL. An unknown or deleted id gets the same page with a 404 status,
+    which shows a "card not found" message instead of an error."""
+    with db.read() as conn:
+        card, _column_id = db.get_card(conn, card_id)
+    return render_template('card.html', card_id=card_id, found=card is not None), 200 if card else 404
+
+
 @app.route('/api/board', methods=['GET'])
 def get_board():
     # Hidden columns (and their cards) are left out unless ?include_hidden=true
@@ -407,6 +416,16 @@ def get_cards():
             meeting=_truthy(args.get('meeting')) if args.get('meeting') not in (None, '') else None,
             sprint=args.get('sprint') or None, include_closed=_truthy(args.get('include_closed')))
     return jsonify({'cards': cards, 'total': total})
+
+
+@app.route('/api/card/<card_id>', methods=['GET'])
+def get_card(card_id):
+    """One card with its column id (the same shape as a card in /api/cards)."""
+    with db.read() as conn:
+        card, column_id = db.get_card(conn, card_id)
+    if card is None:
+        return jsonify({'error': 'card not found'}), 404
+    return jsonify(dict(card, column=column_id))
 
 
 @app.route('/api/card', methods=['POST'])

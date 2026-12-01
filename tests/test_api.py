@@ -1732,5 +1732,59 @@ class PageTests(Base):
         self.assertIn(b"openCardDialog('bottom')", js)
 
 
+class CardPageTests(Base):
+    def test_card_page_found_and_not_found(self):
+        r = self.c.get('/card/t1')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b'data-card-id="t1"', r.data)
+        self.assertIn(b'data-found="true"', r.data)
+        self.assertIn(b'/static/card.js', r.data)
+        for missing in ('nope', 'deleted-card-id'):
+            r = self.c.get('/card/' + missing)
+            self.assertEqual(r.status_code, 404)          # a clear page, not a server error
+            self.assertIn(b'data-found="false"', r.data)
+            self.assertIn(b'/static/card.js', r.data)
+
+    def test_card_page_for_a_deleted_card_shows_not_found(self):
+        self.assertEqual(self.c.get('/card/d1').status_code, 200)
+        self.assertEqual(self.c.delete('/api/card/d1').status_code, 200)
+        self.assertEqual(self.c.get('/card/d1').status_code, 404)
+
+    def test_get_single_card(self):
+        card = self.get('/api/card/d1')
+        self.assertEqual((card['id'], card['title'], card['column']), ('d1', 'D1', 'doing'))
+        self.assertEqual(card['links'], [])
+        r = self.c.get('/api/card/nope')
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.get_json(), {'error': 'card not found'})
+
+    def test_edit_through_the_api_the_page_uses_shows_on_the_board(self):
+        self.put('t1', title='Renamed', description='new text', project='Page', assignee='sam',
+                 links=[{'url': 'https://example.com/x', 'text': 'x'}], meeting=True)
+        card = self.get('/api/card/t1')
+        self.assertEqual((card['title'], card['description'], card['project'], card['assignee']),
+                         ('Renamed', 'new text', 'Page', 'sam'))
+        self.assertTrue(card['meeting'])
+        self.assertEqual(card['links'][0]['url'], 'https://example.com/x')
+        listed = [c for c in self.get('/api/cards')['cards'] if c['id'] == 't1'][0]
+        self.assertEqual(listed['title'], 'Renamed')
+
+    def test_card_page_script_reads_and_saves_every_field(self):
+        js = self.c.get('/static/card.js').data.decode()
+        for needle in ("'/api/card/'", "'/history'", "method: 'PUT'", "/api/columns", "/api/sprints", "/api/projects",
+                       'showMissing', 'copyLink', 'description', 'assignee', 'links', 'meeting', 'h.notes', 'h.history'):
+            self.assertIn(needle, js)
+
+    def test_cards_link_to_their_page_from_board_list_sprints_and_edit_dialog(self):
+        self.assertIn('class="card-open" href="/card/', self.c.get('/static/app.js').data.decode())
+        self.assertIn('id="editCardOpenPage"', self.c.get('/static/app.js').data.decode())
+        self.assertIn('id="editCardCopyLinkBtn"', self.c.get('/static/app.js').data.decode())
+        self.assertIn("'/card/' + encodeURIComponent(card.id)", self.c.get('/static/list.js').data.decode())
+        self.assertIn('/card/${encodeURIComponent(card.id)}', self.c.get('/static/sprints.js').data.decode())
+
+    def test_about_version_is_bumped(self):
+        self.assertIn(b'Version 1.22', self.c.get('/settings').data)
+
+
 if __name__ == '__main__':
     unittest.main()
