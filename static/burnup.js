@@ -3,7 +3,6 @@
 // ?sprint=<id> (default: the active sprint), ?step=day (default: hour) and ?hide=1|0 (default: the saved
 // "hide non-working time" setting; Settings > Working time).
 
-const $ = (id) => document.getElementById(id);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const W = 900, H = 360, M = { l: 62, r: 96, t: 20, b: 46 };
 const IW = W - M.l - M.r, IH = H - M.t - M.b;
@@ -13,12 +12,6 @@ let showTable = false;
 let current = null;          // the data on screen
 let cursor = 0;              // index of the point the crosshair is on
 
-function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
 
 function svg(tag, attrs, text) {
   const e = document.createElementNS(SVG_NS, tag);
@@ -28,25 +21,10 @@ function svg(tag, attrs, text) {
 }
 
 // 45 -> "45 min", 1988 -> "33.1 h": from an hour up, hours read better than a long minute count
-const fmtMinutes = (n) => (n < 60 ? `${Number(n).toLocaleString()} min` : `${fmtHours(n)} h`);
-const fmtHours = (n) => (n / 60).toLocaleString(undefined, { maximumFractionDigits: 1 });
 // the same, with the exact minutes alongside once it is shown in hours: "33.1 h (1,988 min)"
-const fmtMinutesBoth = (n) => (n < 60 ? fmtMinutes(n) : `${fmtMinutes(n)} (${Number(n).toLocaleString()} min)`);
 
-function fmtHM(n) {
-  const h = Math.floor(n / 60), m = n % 60;
-  if (!h) return `${m} m`;
-  return m ? `${h} h ${m} m` : `${h} h`;
-}
 
-function parseDay(iso) {            // yyyy-mm-dd -> local Date (no time zone shifting)
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d);
-}
 
-function fmtDate(iso, opts) {
-  return parseDay(iso).toLocaleDateString(undefined, opts || { weekday: 'short', month: 'short', day: 'numeric' });
-}
 
 // "2026-11-04T15:00" is already wall-clock time in the server's zone: build a Date from its parts, never shift it
 function fmtLocal(local) {
@@ -83,23 +61,10 @@ function niceStep(max) {
   return steps[steps.length - 1];
 }
 
-async function api(url) {
-  const res = await fetch(url);
-  let data = null;
-  try { data = await res.json(); } catch (e) { /* no body */ }
-  if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
-  return data;
-}
 
-const params = () => new URLSearchParams(location.search);
 const currentStep = () => (params().get('step') === 'day' ? 'day' : 'hour');
 const hideQuery = () => { const h = params().get('hide'); return h === '1' ? '&hide_non_working=true' : (h === '0' ? '&hide_non_working=false' : ''); };
 
-function sprintLabel(s) {
-  const dates = s.start_date ? `${fmtDate(s.start_date, { month: 'short', day: 'numeric' })} to ${fmtDate(s.end_date, { month: 'short', day: 'numeric' })}`
-    : `ends ${fmtDate(s.end_date, { month: 'short', day: 'numeric' })}`;
-  return `${s.name} · ${s.state} · ${dates}`;
-}
 
 function buildSelect() {
   const select = $('buTitle');
@@ -121,7 +86,7 @@ function buildSelect() {
 
 function reset() {
   ['buNotes', 'buDayTable', 'buCards', 'buUnknown', 'buChart'].forEach((id) => $(id).replaceChildren());
-  ['buChartWrap', 'buTotal', 'buSplit', 'buLegend', 'buDesc', 'buTableBtn', 'buHideBtn', 'buSteps', 'buCardsSection', 'buTip', 'buPieWrap', 'buPieEmpty'].forEach((id) => { $(id).hidden = true; });
+  ['buChartWrap', 'buTotal', 'buSplit', 'buLegend', 'buDesc', 'buTableBtn', 'buHideBtn', 'buSteps', 'buCardsSection', 'buTip'].forEach((id) => { $(id).hidden = true; });
   $('buSub').textContent = '';
   $('buDesc').textContent = '';
   current = null;
@@ -189,7 +154,6 @@ function render(data) {
   }
   renderTable(data);
   renderCards(data);
-  renderPie(data);
 }
 
 // x position (0..1) of an instant: each shown day is an equal band, placed by that band's exact start and end
@@ -352,20 +316,6 @@ function drawChart(data) {
   cursor = points.length - 1;
 }
 
-function table(headers, rows, numericFrom) {
-  const t = el('table', 'bu-table');
-  const head = el('tr');
-  headers.forEach((h, i) => head.appendChild(el('th', i >= numericFrom ? 'num' : '', h)));
-  t.appendChild(el('thead')).appendChild(head);
-  const body = el('tbody');
-  rows.forEach((r) => {
-    const tr = el('tr');
-    r.forEach((cell, i) => tr.appendChild(el('td', i >= numericFrom ? 'num' : '', cell)));
-    body.appendChild(tr);
-  });
-  t.appendChild(body);
-  return t;
-}
 
 function renderTable(data) {
   const btn = $('buTableBtn');
@@ -388,42 +338,6 @@ function applyTable() {
 
 // doughnut of the sprint's minutes by project (Chart.js, vendored in static/vendor); slices use each project's
 // colour (grey for cards without one). Chart.js sizes the chart and lays out the legend for the panel.
-let pieChart = null;
-function renderPie(data) {
-  const rows = data.by_project || [];
-  if (pieChart) { pieChart.destroy(); pieChart = null; }
-  $('buPieEmpty').hidden = rows.length > 0;
-  $('buPieWrap').hidden = rows.length === 0;
-  if (!rows.length) return;
-  const total = rows.reduce((a, r) => a + r.minutes, 0);
-  const pct = (n) => `${Math.round((n / total) * 100)}%`;
-  const text = '#e6e8ee';
-  pieChart = new Chart($('buPie'), {
-    type: 'doughnut',
-    data: {
-      labels: rows.map((r) => r.project || 'No project'),
-      datasets: [{ data: rows.map((r) => r.minutes), backgroundColor: rows.map((r) => r.color || '#6b7280'), borderColor: '#131320', borderWidth: 2 }],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      cutout: '35%',
-      plugins: {
-        legend: {
-          position: 'right',
-          labels: {
-            color: text, boxWidth: 12, boxHeight: 12, padding: 10, usePointStyle: true, font: { size: 13 },
-            generateLabels: (chart) => chart.data.labels.map((l, i) => ({
-              text: `${l}  ${fmtMinutes(rows[i].minutes)} · ${pct(rows[i].minutes)}`,
-              fillStyle: rows[i].color || '#6b7280', strokeStyle: rows[i].color || '#6b7280', fontColor: text, pointStyle: 'circle', index: i,
-            })),
-          },
-        },
-        tooltip: { callbacks: { label: (c) => ` ${c.label}: ${fmtMinutesBoth(c.parsed)} (${pct(c.parsed)})` } },
-      },
-    },
-  });
-}
 
 function renderCards(data) {
   if (!data.cards.length && !data.unknown.length) return;

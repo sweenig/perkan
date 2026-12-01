@@ -340,6 +340,11 @@ def sprints_view():
     return render_template('sprints.html')
 
 
+@app.route('/projectsummary')
+def projectsummary_view():
+    return render_template('projectsummary.html')
+
+
 @app.route('/burnup')
 def burnup_view():
     return render_template('burnup.html')
@@ -837,6 +842,23 @@ def sprint_burnup(sprint_id):
             hide = request.args.get('hide_non_working')
             return jsonify(db.sprint_burnup(conn, sprint_id, step=request.args.get('step') or 'day',
                                             hide_non_working=None if hide in (None, '') else hide))
+        except db.SprintError as err:
+            return jsonify({'error': str(err)}), err.status
+
+
+@app.route('/api/project-summary', methods=['GET'])
+def project_summary():
+    """Time spent on one project's cards: ?project=<name> (required), ?bucket=day (default), week or month;
+    ?hide_non_working=true|false overrides the saved setting (daily buckets only).
+    See db.project_summary."""
+    name = request.args.get('project')
+    if not name:
+        return jsonify({'error': 'project is required'}), 400
+    with db.read() as conn:
+        try:
+            hide = request.args.get('hide_non_working')
+            return jsonify(db.project_summary(conn, name, bucket=request.args.get('bucket') or 'day',
+                                              hide_non_working=None if hide in (None, '') else hide))
         except db.SprintError as err:
             return jsonify({'error': str(err)}), err.status
 

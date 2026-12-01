@@ -16,6 +16,7 @@
           <a href="/list" class="view-link">📋 List</a>
           <a href="/sprints" class="view-link">🏃 Sprints</a>
           <span class="view-link active">📈 Burn-up</span>
+          <a href="/projectsummary" class="view-link">📊 Projects</a>
         </div>
         <div class="project-filters"></div>
         <a id="settingsBtn" href="/settings" class="view-link" title="Board settings">⚙️ Settings</a>
@@ -53,24 +54,16 @@
         </div>
         <div id="buDayTable" hidden></div>
       </section>
+    </main>
+    <aside class="bu-summary" aria-label="Time per card">
       <section class="bu-card" id="buCardsSection" hidden>
         <h2>Time per card</h2>
         <div id="buCards"></div>
         <div id="buUnknown"></div>
       </section>
-    </main>
-    <aside class="bu-summary" aria-label="Sprint summary">
-      <section class="bu-card">
-        <h2>Time by project</h2>
-        <p id="buPieEmpty" class="bu-sub" hidden>No time was spent in this sprint yet.</p>
-        <div id="buPieWrap" class="bu-pie-wrap" hidden>
-          <canvas id="buPie" role="img" aria-label="Minutes spent in the sprint, by project"></canvas>
-        </div>
-        <p class="bu-desc">Same measure as the burn-up: minutes the sprint's cards spent in working columns. Cards worked in parallel each count.</p>
-      </section>
     </aside>
     </div>
-    <script src="/static/vendor/chart.umd.js"></script>
+    <script src="/static/burnup-common.js"></script>
     <script src="/static/burnup.js"></script>
   </body>
 </html>

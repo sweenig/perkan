@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Project summary - Personal Kanban</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/burnup.css">
+    <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  </head>
+  <body class="burnup-page">
+    <header>
+      <div class="header-top">
+        <div class="view-switcher">
+          <a href="/" class="view-link">🎯 Board</a>
+          <a href="/list" class="view-link">📋 List</a>
+          <a href="/sprints" class="view-link">🏃 Sprints</a>
+          <a href="/burnup" class="view-link">📈 Burn-up</a>
+          <span class="view-link active">📊 Projects</span>
+        </div>
+        <div class="project-filters"></div>
+        <a id="settingsBtn" href="/settings" class="view-link" title="Board settings">⚙️ Settings</a>
+      </div>
+    </header>
+    <div class="bu-layout ps-layout">
+      <section class="bu-card">
+        <h2>Time by project</h2>
+        <div class="ps-sprint">
+          <label for="psSprint" class="bu-picker-label">Sprint</label>
+          <select id="psSprint" class="bu-select bu-select-sm" aria-label="Sprint"></select>
+          <span id="buSub" class="bu-sub"></span>
+        </div>
+        <p id="buPieEmpty" class="bu-sub" hidden>No time was spent in this sprint yet.</p>
+        <div id="buPieWrap" class="bu-pie-wrap" hidden>
+          <canvas id="buPie" role="img" aria-label="Minutes spent in the sprint, by project"></canvas>
+        </div>
+        <p class="bu-desc">Same measure as the burn-up: minutes the sprint's cards spent in working columns. Cards worked in parallel each count.</p>
+      </section>
+    <section class="bu-card bu-project" id="buProject">
+      <div class="bu-project-head">
+        <h2>Project summary</h2>
+        <label for="buProjSel" class="bu-picker-label">Project</label>
+        <select id="buProjSel" class="bu-select bu-select-sm" aria-label="Project"></select>
+        <div class="bu-seg" id="buProjBucket" role="group" aria-label="Bucket size" hidden>
+          <button type="button" class="bu-btn" data-bucket="day" aria-pressed="true">Day</button>
+          <button type="button" class="bu-btn" data-bucket="week" aria-pressed="false">Week</button>
+          <button type="button" class="bu-btn" data-bucket="month" aria-pressed="false">Month</button>
+        </div>
+        <button type="button" id="buProjDonutBtn" class="bu-btn" aria-pressed="false" hidden>Hide card donut</button>
+        <button type="button" id="buProjHide" class="bu-btn" aria-pressed="false" hidden>Hide non-working time</button>
+      </div>
+      <p id="buProjEmpty" class="bu-sub">Pick a project to see where its time went.</p>
+      <div id="buProjBody" hidden>
+        <p id="buProjTotal" class="bu-sub"></p>
+        <div class="bu-proj-grid">
+          <div class="bu-pie-wrap"><canvas id="buProjBars" role="img" aria-label="Minutes worked on the project over time"></canvas></div>
+          <div class="bu-pie-wrap" id="buProjPieWrap"><canvas id="buProjPie" role="img" aria-label="Minutes worked on the project, by card"></canvas></div>
+        </div>
+        <div id="buProjTable"></div>
+      </div>
+    </section>
+    </div>
+    <script src="/static/vendor/chart.umd.js"></script>
+    <script src="/static/burnup-common.js"></script>
+    <script src="/static/projectsummary.js"></script>
+  </body>
+</html>
