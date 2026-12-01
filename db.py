@@ -1113,7 +1113,7 @@ def sprint_burnup(conn, sprint_id, now=None, step='day', hide_non_working=None):
            'hide_non_working': hide, 'hidden_days': 0, 'non_working': [],
            'days': [], 'day_edges': [], 'bands': [], 'points': [], 'total_minutes': 0,
            'planned_minutes': 0, 'added_minutes': 0, 'additions': [],
-           'cards': [], 'unknown': [], 'notes': []}
+           'cards': [], 'by_project': [], 'unknown': [], 'notes': []}
     if not row['start_date']:
         out['notes'].append('This sprint has no start date yet (it starts when it is started).')
         return out
@@ -1187,7 +1187,7 @@ def sprint_burnup(conn, sprint_id, now=None, step='day', hide_non_working=None):
     all_segments = []      # (start, end) of counted time across all cards
     added_segments = []    # the part of all_segments that belongs to cards added after the sprint started
     for cid in card_ids:
-        card = conn.execute('SELECT title, sprint_id FROM cards WHERE id = ?', (cid,)).fetchone()
+        card = conn.execute('SELECT title, sprint_id, project FROM cards WHERE id = ?', (cid,)).fetchone()
         if card is None:
             continue
         # when was the card in this sprint?
@@ -1225,12 +1225,20 @@ def sprint_burnup(conn, sprint_id, now=None, step='day', hide_non_working=None):
         all_segments.extend(counted)
         if added:
             added_segments.extend(counted)
-        entry = {'id': cid, 'title': card['title'], 'minutes': round(minutes), 'added': added}
+        entry = {'id': cid, 'title': card['title'], 'project': card['project'], 'minutes': round(minutes), 'added': added}
         if note:
             entry['note'] = note
         out['cards'].append(entry)
 
     out['cards'].sort(key=lambda c: (-c['minutes'], c['title'].lower()))
+    # minutes per project (the sum of its cards' minutes, as in the table, so cards worked in parallel each count)
+    colors = {r['name']: r['color'] for r in conn.execute('SELECT name, color FROM projects')}
+    per = {}
+    for c in out['cards']:
+        if c['minutes'] > 0:
+            per[c['project']] = per.get(c['project'], 0) + c['minutes']
+    out['by_project'] = sorted(({'project': k, 'color': colors.get(k), 'minutes': v} for k, v in per.items()),
+                               key=lambda r: (-r['minutes'], (r['project'] or '').lower()))
     out['additions'].sort(key=lambda a: a['at'])
     # points: the origin, then the end of every finished day (or every hour), and a last point at the
     # moment the data stops while that is inside the sprint ("now" for a running sprint)

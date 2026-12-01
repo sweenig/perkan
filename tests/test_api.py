@@ -1301,6 +1301,25 @@ class BurnupTests(Base):
         self.assertEqual(out['total_minutes'], 4500)
         self.assertEqual([w['id'] for w in out['work_columns']], ['doing'])
 
+    def test_minutes_are_split_by_project(self):
+        with db.write() as conn:
+            conn.execute("INSERT OR REPLACE INTO projects (name, color) VALUES ('Alpha', '#112233')")
+            conn.execute("UPDATE cards SET project = 'Alpha' WHERE id = ?", (self.ids['A'],))
+        out = self.burnup()
+        mins = {c['id']: c['minutes'] for c in out['cards']}
+        self.assertTrue(all('project' in c for c in out['cards']))
+        rows = {r['project']: r for r in out['by_project']}
+        self.assertEqual(rows['Alpha']['minutes'], mins[self.ids['A']])
+        self.assertEqual(rows['Alpha']['color'], '#112233')
+        self.assertEqual(sum(r['minutes'] for r in out['by_project']), sum(mins.values()))
+        self.assertEqual(out['by_project'][0]['minutes'], max(r['minutes'] for r in out['by_project']))   # biggest first
+
+    def test_by_project_is_empty_without_a_start_date(self):
+        with db.write() as conn:
+            sid = db.create_sprint(conn, '2026-12-01', name='Later')
+        with db.read() as conn:
+            self.assertEqual(db.sprint_burnup(conn, sid, now=self.NOW)['by_project'], [])
+
     def test_hourly_points_match_the_hand_calculation(self):
         with db.read() as conn:
             out = db.sprint_burnup(conn, self.sid, now=self.NOW, step='hour')
@@ -1911,7 +1930,7 @@ class CardPageTests(Base):
         self.assertIn('/card/${encodeURIComponent(card.id)}', self.c.get('/static/sprints.js').data.decode())
 
     def test_about_version_is_bumped(self):
-        self.assertIn(b'Version 1.25', self.c.get('/settings').data)
+        self.assertIn(b'Version 1.26', self.c.get('/settings').data)
 
 
 if __name__ == '__main__':
