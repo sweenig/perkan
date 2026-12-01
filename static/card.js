@@ -93,6 +93,15 @@
   function render(card, columns, sprints, projects, history) {
     document.title = card.title + ' - Personal Kanban';
     root.innerHTML = '';
+    // Two columns across the full width: the card on the left two thirds, its notes scrolling on the right third.
+    const layout = el('div', 'card-page-layout');
+    const left = el('div', 'card-page-left');
+    const right = el('div', 'card-page-right');          // two asides stacked: notes, then history
+    const notesAside = el('aside', 'card-page-notes');
+    const historyAside = el('aside', 'card-page-history');
+    right.append(notesAside, historyAside);
+    layout.append(left, right);
+    root.appendChild(layout);
 
     const top = el('div', 'card-page-top');
     const title = el('input', 'card-page-title');
@@ -103,7 +112,7 @@
     copy.type = 'button';
     copy.addEventListener('click', () => copyLink(copy));
     top.append(title, copy);
-    root.appendChild(top);
+    left.appendChild(top);
 
     const grid = el('div', 'card-page-grid');
     const main = el('div');
@@ -164,7 +173,7 @@
     side.appendChild(meetingLabel);
 
     grid.append(main, side);
-    root.appendChild(grid);
+    left.appendChild(grid);
 
     const actions = el('div', 'card-page-actions');
     const save = el('button', 'card-page-save', 'Save');
@@ -172,7 +181,7 @@
     const msg = el('span', 'card-page-msg');
     msg.setAttribute('role', 'status');
     actions.append(save, msg);
-    root.appendChild(actions);
+    left.appendChild(actions);
 
     save.addEventListener('click', async () => {
       const newTitle = title.value.trim();
@@ -209,26 +218,32 @@
       }
     });
 
-    renderHistory(card, columns, history);
+    renderNotes(notesAside, history);
+    renderHistory(historyAside, columns, history);
   }
 
-  function renderHistory(card, columns, h) {
+  function renderNotes(container, h) {
+    const head = el('h2', '', 'Notes' + (h && h.notes && h.notes.length ? ' (' + h.notes.length + ')' : ''));
+    const list = el('ul', 'card-page-notes-list');
+    const notes = (h && h.notes) || [];
+    notes.forEach((n) => {
+      const li = el('li');
+      const meta = el('div', 'card-page-note-meta');
+      meta.append(el('span', 'tl-at', when(n.at)), el('span', 'tl-src', n.source || ''));
+      li.append(meta, el('div', 'card-page-note', n.text));
+      list.appendChild(li);
+    });
+    if (!notes.length) list.appendChild(el('li', 'card-page-notes-empty', 'No notes yet.'));
+    container.append(head, list);
+  }
+
+  function renderHistory(container, columns, h) {
     const names = {};
     columns.forEach((c) => { names[c.id] = c.title; });
     const nm = (id) => (id ? (names[id] || id) : '—');
-    const box = el('section', 'card-page-history');
+    const box = container;
+    box.appendChild(el('h2', '', 'History'));
     if (h) {
-      if (h.notes && h.notes.length) {
-        box.appendChild(el('h2', '', 'Notes'));
-        const ul = el('ul');
-        h.notes.forEach((n) => {
-          const li = el('li');
-          li.append(el('span', 'tl-at', when(n.at)), el('span', 'card-page-note', n.text), el('span', 'tl-src', n.source || ''));
-          ul.appendChild(li);
-        });
-        box.appendChild(ul);
-      }
-      box.appendChild(el('h2', '', 'History'));
       const dates = el('div', 'card-page-dates');
       dates.append(
         el('span', '', 'Created: ' + day(h.created_at)),
@@ -247,7 +262,6 @@
       if (!ul.children.length) ul.appendChild(el('li', '', 'No column changes recorded yet.'));
       box.appendChild(ul);
     }
-    root.appendChild(box);
   }
 
   async function load() {

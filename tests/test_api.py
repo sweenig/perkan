@@ -1775,6 +1775,18 @@ class CardPageTests(Base):
                        'showMissing', 'copyLink', 'description', 'assignee', 'links', 'meeting', 'h.notes', 'h.history'):
             self.assertIn(needle, js)
 
+    def test_card_page_puts_notes_in_a_scrolling_right_third(self):
+        js = self.c.get('/static/card.js').data.decode()
+        css = self.c.get('/static/card.css').data.decode()
+        self.assertIn("'card-page-layout'", js)
+        self.assertIn("'card-page-notes'", js)
+        self.assertIn('renderNotes(notesAside, history)', js)
+        self.assertIn('renderHistory(historyAside, columns, history)', js)    # history is an aside below the notes
+        self.assertIn('#cpDesc{height:400px', css)
+        self.assertIn('grid-template-columns:minmax(0,2fr) minmax(0,1fr)', css)       # left two thirds, right third
+        self.assertIn('overflow-y:auto', css)                                          # the notes pane scrolls
+        self.assertNotIn('.card-page{max-width', css)                                   # uses the full width
+
     def test_cards_link_to_their_page_from_board_list_sprints_and_edit_dialog(self):
         self.assertIn('class="card-open" href="/card/', self.c.get('/static/app.js').data.decode())
         self.assertIn('id="editCardOpenPage"', self.c.get('/static/app.js').data.decode())
