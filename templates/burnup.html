@@ -21,13 +21,15 @@
         <a id="settingsBtn" href="/settings" class="view-link" title="Board settings">⚙️ Settings</a>
       </div>
     </header>
+    <div class="bu-picker">
+      <label for="buTitle" class="bu-picker-label">Sprint</label>
+      <select id="buTitle" class="bu-select" aria-label="Sprint"></select>
+      <span id="buSub" class="bu-sub"></span>
+    </div>
+    <div class="bu-layout">
     <main class="bu-main">
       <section class="bu-card">
         <div class="bu-head">
-          <div>
-            <h1 class="bu-title"><select id="buTitle" class="bu-select" aria-label="Sprint"></select></h1>
-            <p id="buSub" class="bu-sub"></p>
-          </div>
           <div class="bu-total" id="buTotal" hidden>
             <span class="bu-total-value" id="buTotalValue"></span>
             <span class="bu-total-label">spent in the sprint so far</span>
@@ -57,6 +59,18 @@
         <div id="buUnknown"></div>
       </section>
     </main>
+    <aside class="bu-summary" aria-label="Sprint summary">
+      <section class="bu-card">
+        <h2>Time by project</h2>
+        <p id="buPieEmpty" class="bu-sub" hidden>No time was spent in this sprint yet.</p>
+        <div id="buPieWrap" class="bu-pie-wrap" hidden>
+          <canvas id="buPie" role="img" aria-label="Minutes spent in the sprint, by project"></canvas>
+        </div>
+        <p class="bu-desc">Same measure as the burn-up: minutes the sprint's cards spent in working columns. Cards worked in parallel each count.</p>
+      </section>
+    </aside>
+    </div>
+    <script src="/static/vendor/chart.umd.js"></script>
     <script src="/static/burnup.js"></script>
   </body>
 </html>

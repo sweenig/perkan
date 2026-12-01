@@ -121,7 +121,7 @@ function buildSelect() {
 
 function reset() {
   ['buNotes', 'buDayTable', 'buCards', 'buUnknown', 'buChart'].forEach((id) => $(id).replaceChildren());
-  ['buChartWrap', 'buTotal', 'buSplit', 'buLegend', 'buDesc', 'buTableBtn', 'buHideBtn', 'buSteps', 'buCardsSection', 'buTip'].forEach((id) => { $(id).hidden = true; });
+  ['buChartWrap', 'buTotal', 'buSplit', 'buLegend', 'buDesc', 'buTableBtn', 'buHideBtn', 'buSteps', 'buCardsSection', 'buTip', 'buPieWrap', 'buPieEmpty'].forEach((id) => { $(id).hidden = true; });
   $('buSub').textContent = '';
   $('buDesc').textContent = '';
   current = null;
@@ -189,6 +189,7 @@ function render(data) {
   }
   renderTable(data);
   renderCards(data);
+  renderPie(data);
 }
 
 // x position (0..1) of an instant: each shown day is an equal band, placed by that band's exact start and end
@@ -383,6 +384,45 @@ function applyTable() {
   const btn = $('buTableBtn');
   btn.setAttribute('aria-pressed', showTable ? 'true' : 'false');
   btn.textContent = showTable ? 'Hide table' : 'Show as table';
+}
+
+// doughnut of the sprint's minutes by project (Chart.js, vendored in static/vendor); slices use each project's
+// colour (grey for cards without one). Chart.js sizes the chart and lays out the legend for the panel.
+let pieChart = null;
+function renderPie(data) {
+  const rows = data.by_project || [];
+  if (pieChart) { pieChart.destroy(); pieChart = null; }
+  $('buPieEmpty').hidden = rows.length > 0;
+  $('buPieWrap').hidden = rows.length === 0;
+  if (!rows.length) return;
+  const total = rows.reduce((a, r) => a + r.minutes, 0);
+  const pct = (n) => `${Math.round((n / total) * 100)}%`;
+  const text = '#e6e8ee';
+  pieChart = new Chart($('buPie'), {
+    type: 'doughnut',
+    data: {
+      labels: rows.map((r) => r.project || 'No project'),
+      datasets: [{ data: rows.map((r) => r.minutes), backgroundColor: rows.map((r) => r.color || '#6b7280'), borderColor: '#131320', borderWidth: 2 }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '35%',
+      plugins: {
+        legend: {
+          position: 'right',
+          labels: {
+            color: text, boxWidth: 12, boxHeight: 12, padding: 10, usePointStyle: true, font: { size: 13 },
+            generateLabels: (chart) => chart.data.labels.map((l, i) => ({
+              text: `${l}  ${fmtMinutes(rows[i].minutes)} · ${pct(rows[i].minutes)}`,
+              fillStyle: rows[i].color || '#6b7280', strokeStyle: rows[i].color || '#6b7280', fontColor: text, pointStyle: 'circle', index: i,
+            })),
+          },
+        },
+        tooltip: { callbacks: { label: (c) => ` ${c.label}: ${fmtMinutesBoth(c.parsed)} (${pct(c.parsed)})` } },
+      },
+    },
+  });
 }
 
 function renderCards(data) {
