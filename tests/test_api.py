@@ -1911,7 +1911,7 @@ class CardPageTests(Base):
         self.assertIn('/card/${encodeURIComponent(card.id)}', self.c.get('/static/sprints.js').data.decode())
 
     def test_about_version_is_bumped(self):
-        self.assertIn(b'Version 1.24', self.c.get('/settings').data)
+        self.assertIn(b'Version 1.25', self.c.get('/settings').data)
 
 
 if __name__ == '__main__':

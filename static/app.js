@@ -43,16 +43,18 @@ function expandIconSvg(expand){
 }
 function cardToggleLabel(truncated){ return truncated ? 'Expand this card' : 'Collapse this card'; }
 let sprintOnlyEnabled = localStorage.getItem('sprintOnlyEnabled') === 'true';
-// Meetings filter: 'all' (default), 'only' (just meeting cards) or 'hide' (no meeting cards).
-// An older saved "Meetings only" = true becomes 'only'.
-let meetingsMode = (()=>{
-  const saved = localStorage.getItem('meetingsMode');
-  if(saved === 'only' || saved === 'hide' || saved === 'all') return saved;
-  return localStorage.getItem('meetingsOnlyEnabled') === 'true' ? 'only' : 'all';
+// Card-type filter: two independent toggles, both on by default. Meeting cards (📅) and regular cards (☑)
+// each show or hide; both off shows no cards. Older saved single-button modes migrate:
+// 'only' -> regular off, 'hide' -> meetings off, and the oldest "Meetings only" = true -> regular off.
+let showMeetings = true, showRegular = true;
+(()=>{
+  const m = localStorage.getItem('showMeetings'), r = localStorage.getItem('showRegular');
+  if(m !== null || r !== null){ showMeetings = m !== 'false'; showRegular = r !== 'false'; return; }
+  const old = localStorage.getItem('meetingsMode');
+  if(old === 'only' || (old === null && localStorage.getItem('meetingsOnlyEnabled') === 'true')) showRegular = false;
+  else if(old === 'hide') showMeetings = false;
 })();
-// Which way the next click leaves 'all': the cycle is all -> only -> all -> hide -> all.
-let meetingsNext = meetingsMode === 'only' ? 'hide' : 'only';
-const meetingExcluded = card => meetingsMode === 'only' ? !(card && card.meeting) : (meetingsMode === 'hide' && !!(card && card.meeting));
+const meetingExcluded = card => !!(card && card.meeting) ? !showMeetings : !showRegular;
 let draggedCardId = null;
 let draggedCardColumnId = null;
 async function failMessage(res, fallback){
@@ -560,7 +562,7 @@ async function render(options = {}){
       continue;
     }
     const cardsInColumn = Array.isArray(col.cards) ? col.cards : [];
-    const filtering = !!activeProjectFilter || sprintOnlyEnabled || meetingsMode !== 'all';
+    const filtering = !!activeProjectFilter || sprintOnlyEnabled || !showMeetings || !showRegular;
     const visibleCards = !filtering
       ? cardsInColumn
       : cardsInColumn.filter(card => {
@@ -859,28 +861,29 @@ if(sprintOnlyBtn && document.getElementById('board')){
   });
 }
 
-const meetingsOnlyBtn = document.getElementById('meetingsOnlyBtn');
-if(meetingsOnlyBtn && document.getElementById('board')){
-  const labels = {
-    all: 'Showing all cards. Click to show only meetings.',
-    only: 'Showing only meeting cards. Click to show all.',
-    hide: 'Hiding meeting cards. Click to show all.'
-  };
-  const syncMeetingsOnlyBtn = ()=>{
-    meetingsOnlyBtn.dataset.mode = meetingsMode;
-    const label = meetingsMode === 'all'
-      ? 'Showing all cards. Click to ' + (meetingsNext === 'only' ? 'show only meetings.' : 'hide meetings.')
-      : labels[meetingsMode];
-    meetingsOnlyBtn.title = label;
-    meetingsOnlyBtn.setAttribute('aria-label', label);
-  };
-  syncMeetingsOnlyBtn();
-  meetingsOnlyBtn.addEventListener('click', ()=>{
-    if(meetingsMode === 'all'){ meetingsMode = meetingsNext; }
-    else { meetingsNext = meetingsMode === 'only' ? 'hide' : 'only'; meetingsMode = 'all'; }
-    localStorage.setItem('meetingsMode', meetingsMode);
-    syncMeetingsOnlyBtn();
-    render({useLatest: true});
+// Two toggle buttons: each shows or hides one card type.
+if(document.getElementById('board')){
+  [
+    {id: 'showMeetingsBtn', key: 'showMeetings', noun: 'meeting cards', get: ()=>showMeetings, set: v=>{ showMeetings = v; }},
+    {id: 'showRegularBtn', key: 'showRegular', noun: 'regular cards', get: ()=>showRegular, set: v=>{ showRegular = v; }}
+  ].forEach(t => {
+    const btn = document.getElementById(t.id);
+    if(!btn) return;
+    const sync = ()=>{
+      const on = t.get();
+      const label = (on ? 'Showing ' : 'Hiding ') + t.noun + '. Click to ' + (on ? 'hide' : 'show') + ' them.';
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
+    };
+    sync();
+    btn.addEventListener('click', ()=>{
+      t.set(!t.get());
+      try{ localStorage.setItem(t.key, String(t.get())); }catch(e){}
+      sync();
+      render({useLatest: true});
+    });
   });
 }
 
