@@ -1,0 +1,7 @@
+{
+  "name": "perkan-page-tests",
+  "private": true,
+  "description": "Behaviour tests for the page scripts, run in jsdom. See CLAUDE.local.md.",
+  "scripts": { "test": "node --test --test-force-exit" },
+  "devDependencies": { "jsdom": "^26.1.0" }
+}
