@@ -480,15 +480,10 @@ document.addEventListener('DOMContentLoaded', () => {
     truncateBtn.addEventListener('click', () => {
       cardTruncationEnabled = !cardTruncationEnabled;
       localStorage.setItem('cardTruncationEnabled', cardTruncationEnabled);
-      const btn = document.getElementById('truncateBtn');
-      btn.setAttribute('aria-pressed', cardTruncationEnabled ? 'true' : 'false');
-      btn.classList.toggle('active', cardTruncationEnabled);
+      syncTruncateMenu(cardTruncationEnabled);
       listRender({ useLatest: true });
     });
     // Set initial state
-    if (typeof cardTruncationEnabled !== 'undefined' && cardTruncationEnabled) {
-      truncateBtn.setAttribute('aria-pressed', 'true');
-      truncateBtn.classList.add('active');
-    }
+    syncTruncateMenu(typeof cardTruncationEnabled !== 'undefined' && !!cardTruncationEnabled);
   }
 });

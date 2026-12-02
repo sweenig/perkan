@@ -11,18 +11,8 @@
   <body class="sprints-page">
     <header>
       <div class="header-top">
-        <div class="view-switcher">
-          <a href="/" class="view-link">🎯 Board</a>
-          <a href="/list" class="view-link">📋 List</a>
-          <span class="view-link active">🏃 Sprints</span>
-          <a href="/burnup" class="view-link">📈 Burn-up</a>
-          <a href="/projectsummary" class="view-link">📊 Projects</a>
-        </div>
         <div id="projectFilters" class="project-filters" aria-live="polite"></div>
-        <label class="sp-toggle"><input type="checkbox" id="showClosed"> Show closed sprints</label>
-        <label class="sp-toggle"><input type="checkbox" id="hideDone"> Hide done cards</label>
-        <button id="newSprintBtn" class="sp-btn sp-primary">＋ New sprint</button>
-        <a id="settingsBtn" href="/settings" class="view-link" title="Board settings">⚙️ Settings</a>
+        {% set view = 'sprints' %}{% include '_menu.html' %}
       </div>
     </header>
     <main id="sprintsMain" class="sp-main" aria-live="polite"></main>

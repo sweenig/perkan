@@ -11,16 +11,8 @@
   <body class="list-view-page">
     <header>
       <div class="header-top">
-        <div class="view-switcher">
-          <a href="/" class="view-link">🎯 Board</a>
-          <span class="view-link active">📋 List</span>
-          <a href="/sprints" class="view-link">🏃 Sprints</a>
-          <a href="/burnup" class="view-link">📈 Burn-up</a>
-          <a href="/projectsummary" class="view-link">📊 Projects</a>
-        </div>
         <div id="projectFilters" class="project-filters" aria-live="polite"></div>
-        <button id="truncateBtn" title="Toggle card truncation" aria-pressed="false">📋 Truncate</button>
-        <a id="settingsBtn" href="/settings" class="view-link" title="Board settings">⚙️ Settings</a>
+        {% set view = 'list' %}{% include '_menu.html' %}
       </div>
     </header>
     <main id="listView" class="list-view">
