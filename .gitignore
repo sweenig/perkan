@@ -6,3 +6,4 @@ data
 data/*
 .env
 CLAUDE.local.md
+tests/js/node_modules

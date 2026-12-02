@@ -2416,21 +2416,17 @@ class CardTagTests(Base):
         self.assertEqual(len(glob.glob(os.path.join(d, 'perkan.db.before-*'))), 1)
 
     def test_sprints_page_refreshes_itself_and_leaves_open_dialogs_alone(self):
+        # Smoke check only: the behaviour (repaint on change, skip while busy, keep the scroll) is tested in
+        # jsdom by tests/js/sprints.test.js. This just proves the timer and the board rule it mirrors are wired.
         js = self.c.get('/static/sprints.js').data.decode()
         self.assertIn('setInterval(autoRefresh, AUTO_REFRESH_INTERVAL_MS)', js)
         self.assertIn('AUTO_REFRESH_INTERVAL_MS = 15000', js)                      # the board's interval
-        self.assertIn("document.visibilityState !== 'visible'", js)               # hidden tab: skip
         self.assertIn("document.addEventListener('visibilitychange'", js)         # catch up when it shows again
-        self.assertIn('if (state.dragId) return true', js)                        # mid-drag: skip
-        self.assertIn('dialog[open]', js)                                          # sprint, card, complete dialogs
-        self.assertIn('.modal:not(.hidden)', js)                                   # the shared card edit modal
-        self.assertIn("['INPUT', 'TEXTAREA', 'SELECT']", js)                      # a focused field: skip
-        self.assertIn('JSON.stringify(next) === lastSnapshot', js)                 # repaint only on a change
-        self.assertIn('window.scrollTo(x, y)', js)                                 # keeps the scroll position
         app_js = self.c.get('/static/app.js').data.decode()
         self.assertIn('.modal:not(.hidden), .split-modal:not(.hidden)', app_js)   # the board's rule this mirrors
 
     def test_project_filter_lives_in_the_url_on_board_list_and_sprints(self):
+        # Smoke checks for the board and list scripts; the sprints page is tested for behaviour in tests/js.
         app_js = self.c.get('/static/app.js').data.decode()
         self.assertIn("new URLSearchParams(location.search).get('project')", app_js)   # read on load
         self.assertIn("params.set('project', name)", app_js)                            # written on pick
@@ -2444,10 +2440,6 @@ class CardTagTests(Base):
         self.assertIn('let listActiveProjectFilter = readProjectParam();', list_js)
         self.assertIn('writeProjectParam(listActiveProjectFilter);', list_js)
         self.assertIn('listActiveProjectFilter = null;\n    writeProjectParam(null);', list_js)
-        sprints_js = self.c.get('/static/sprints.js').data.decode()
-        self.assertIn('project: readProjectParam() }', sprints_js)
-        self.assertIn('writeProjectParam(state.project); renderSprints();', sprints_js)
-        self.assertIn('state.project = null; writeProjectParam(null);', sprints_js)
         for page in ('/', '/list', '/sprints'):                                         # each page loads app.js first
             html = self.c.get(page).data.decode()
             self.assertIn('/static/app.js', html, page)

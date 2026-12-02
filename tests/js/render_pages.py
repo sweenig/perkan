@@ -1,0 +1,18 @@
+# AI-assisted tools generated or optimized code for rendering Perkan's pages for the jsdom tests; human developers reviewed, tested, and validated it for security and reproducibility.
+"""Render the real pages with Flask into a directory (argument 1), for tests/js. Uses a throwaway database."""
+import os
+import sys
+import tempfile
+
+os.environ['PERKAN_DATA_DIR'] = tempfile.mkdtemp(prefix='perkan-render-')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import app  # noqa: E402
+
+out = sys.argv[1]
+os.makedirs(out, exist_ok=True)
+client = app.app.test_client()
+for name, url in (('board', '/'), ('list', '/list'), ('sprints', '/sprints')):
+    r = client.get(url)
+    assert r.status_code == 200, (url, r.status_code)
+    with open(os.path.join(out, name + '.html'), 'wb') as f:
+        f.write(r.data)
