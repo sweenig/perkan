@@ -232,6 +232,7 @@ function cardRow(card, closed) {
   const li = el('li', 'sp-card' + (isDone(card) ? ' sp-done' : ''));
   li.dataset.id = card.id;
   li.append(el('span', 'sp-card-title', card.title));
+  (card.tags || []).forEach((t) => li.appendChild(el('span', 'tag-chip', t)));
   if (card.added_after_start) {
     const badge = el('span', 'sp-pill sp-added', '+ added mid-sprint');
     badge.title = 'Added to this sprint after it started' + (card.added_to_sprint_at ? ' (' + card.added_to_sprint_at + ')' : '');

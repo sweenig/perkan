@@ -55,6 +55,13 @@ _LINKS = {
     'items': _obj({'text': _STR, 'url': _STR}, ['url']),
 }
 
+_TAGS = {
+    'type': 'array',
+    'description': 'Tags on the card: short, case-insensitive (stored lower-case), duplicates dropped, at most 20 '
+                   'of up to 40 characters. On update the list replaces the card\'s tags; [] clears them.',
+    'items': _STR,
+}
+
 _PROJECT_FIELDS = {
     'repo_path': dict(_STR, description='Local checkout where the project\'s work lives, e.g. /home/me/perkan.'),
     'repo_url': dict(_STR, description='Remote repository URL.'),
@@ -98,7 +105,7 @@ def _tool_get_board(args):
 def _tool_list_cards(args):
     return _api('GET', _with_query('/api/cards', args,
                                    ['column', 'project', 'assignee', 'query', 'limit', 'offset', 'include_hidden',
-                                    'sprint', 'include_closed', 'meeting']))
+                                    'sprint', 'include_closed', 'meeting', 'tag']))
 
 
 def _tool_create_card(args):
@@ -246,6 +253,7 @@ TOOLS = [
            'project': dict(_STR, description='Project name.'),
            'assignee': _STR,
            'meeting': {'type': 'boolean', 'description': 'true: only meeting cards; false: only other cards.'},
+           'tag': dict(_STR, description='Only cards carrying this tag (case-insensitive).'),
            'sprint': dict(_SPRINT_ARG, description='Only cards in this sprint: an id, "active" or "backlog". '
                                                     'Includes done cards of closed sprints.'),
            'include_closed': {'type': 'boolean', 'description': 'Also include done cards of closed sprints '
@@ -261,7 +269,7 @@ TOOLS = [
            'column': dict(_STR, description="Column id (default 'todo')."),
            'position': {'type': 'integer', 'description': 'Index within the column (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': dict(_STR, description='Hex color; ignored if project set.'),
-           'sprint': _SPRINT_ARG, 'links': _LINKS,
+           'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
            'meeting': {'type': 'boolean', 'description': 'True marks the card as coming from a meeting on the calendar (shown with a badge, filterable).'}}, ['title']),
      _tool_create_card),
     ('update_card', "Update a card's fields, move it to another column, and/or reorder it. "
@@ -271,7 +279,7 @@ TOOLS = [
                     "value; it works within the current column too. Pass an empty string for project/assignee to clear them. A card outside the active sprint cannot leave the first column (add it to the sprint first, or in the same call).",
      _obj({'id': _STR, 'title': _STR, 'description': _STR, 'column': dict(_STR, description='Destination column id, or "done" for the current done column.'),
            'position': {'type': 'integer', 'description': 'Index among the destination column\'s other cards (0 = top).'},
-           'project': _STR, 'assignee': _STR, 'color': _STR, 'sprint': _SPRINT_ARG, 'links': _LINKS,
+           'project': _STR, 'assignee': _STR, 'color': _STR, 'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
            'meeting': {'type': 'boolean', 'description': 'True marks the card as coming from a meeting on the calendar (shown with a badge, filterable).'}}, ['id']),
      _tool_update_card),
     ('get_card_history', "A card's column-change history, oldest first (from/to column ids, UTC timestamp, "

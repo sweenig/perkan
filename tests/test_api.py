@@ -441,7 +441,7 @@ class CardNoteTests(Base):
         db._migrate_15_to_16(conn)                                    # safe to run twice
         row = conn.execute('SELECT text, source, edited_at FROM card_notes').fetchone()
         self.assertEqual((row['text'], row['source'], row['edited_at']), ('kept', 'mcp', None))
-        self.assertEqual(db.SCHEMA_VERSION, 17)
+        self.assertGreaterEqual(db.SCHEMA_VERSION, 16)                 # this migration is v16; later ones are tested on their own
 
     def mcp(self, name, **arguments):
         r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
@@ -2269,6 +2269,107 @@ class ProjectSummaryTests(Base):
         self.assertIn("localStorage.setItem(DONUT_KEY", js)                               # the hide-donut choice is kept
         self.assertIn(b'id="buProjDonutBtn"', html)
         self.assertIn("projSort = { key: 'completed', dir: 'desc' }", js)      # the card table sorts, newest completion first
+
+
+class CardTagTests(Base):
+    def call(self, name, **arguments):
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                       'params': {'name': name, 'arguments': arguments}})
+        result = r.get_json()['result']
+        self.assertFalse(result['isError'], result)
+        return result.get('structuredContent')
+
+    def test_cards_start_with_no_tags(self):
+        self.assertEqual(self.get('/api/card/t1')['tags'], [])
+        self.assertTrue(all(c['tags'] == [] for c in self.get('/api/cards')['cards']))
+
+    def test_tags_are_cleaned_lower_cased_and_deduplicated(self):
+        card = self.put('t1', tags=['  Bug ', 'bug', 'Estimate  Pilot', '', 'BUG', 'x' * 60])
+        self.assertEqual(card['tags'], ['bug', 'estimate pilot', 'x' * 40])
+        self.assertEqual(self.put('t1', tags='a, B ,a')['tags'], ['a', 'b'])      # a comma-separated string works too
+        self.assertEqual(len(self.put('t1', tags=['t%d' % i for i in range(30)])['tags']), 20)
+
+    def test_update_without_tags_keeps_them_and_empty_list_clears(self):
+        self.put('t1', tags=['keep'])
+        self.assertEqual(self.put('t1', title='Renamed')['tags'], ['keep'])
+        self.assertEqual(self.put('t1', tags=[])['tags'], [])
+
+    def test_create_card_with_tags_and_board_shows_them(self):
+        card = self.post(title='tagged', tags=['Spike', 'customer-facing'])
+        self.assertEqual(card['tags'], ['spike', 'customer-facing'])
+        on_board = [c for col in self.get('/api/board')['columns'] for c in col['cards'] if c['id'] == card['id']][0]
+        self.assertEqual(on_board['tags'], ['spike', 'customer-facing'])
+
+    def test_list_cards_filters_by_tag_case_insensitively(self):
+        self.put('t1', tags=['bug', 'a'])
+        self.put('d1', tags=['bug'])
+        self.put('t2', tags=['other'])
+        self.assertEqual([c['id'] for c in self.get('/api/cards?tag=BUG')['cards']], ['t1', 'd1'])
+        self.assertEqual(self.get('/api/cards?tag=bug&column=todo')['total'], 1)
+        self.assertEqual(self.get('/api/cards?tag=nothing')['cards'], [])
+
+    def test_mcp_tools_carry_tags(self):
+        card = self.call('create_card', title='via mcp', tags=['Pilot'])
+        self.assertEqual(card['tags'], ['pilot'])
+        self.call('update_card', id='t1', tags=['pilot', 'x'])
+        self.assertEqual(sorted(c['id'] for c in self.call('list_cards', tag='pilot')['cards']),
+                         sorted([card['id'], 't1']))
+        self.assertEqual([c['id'] for c in self.call('list_cards', tag='x')['cards']], ['t1'])
+        tools = {t['name']: t for t in self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+                 .get_json()['result']['tools']}
+        for name in ('create_card', 'update_card'):
+            self.assertIn('tags', tools[name]['inputSchema']['properties'])
+        self.assertIn('tag', tools['list_cards']['inputSchema']['properties'])
+
+    def test_tags_survive_export_import_merge_and_delete(self):
+        self.put('t1', tags=['keep', 'me'])
+        exported = self.c.get('/api/board/export').data
+        self.assertEqual([c for col in json.loads(exported)['columns'] for c in col['cards'] if c['id'] == 't1'][0]['tags'],
+                         ['keep', 'me'])
+        self.put('t1', tags=[])
+        r = self.c.post('/api/board/import', data={'file': (io.BytesIO(exported), 'f.json'), 'mode': 'replace'},
+                        content_type='multipart/form-data')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(self.get('/api/card/t1')['tags'], ['keep', 'me'])
+        r = self.c.post('/api/board/import', data={'mode': 'merge', 'file': (io.BytesIO(b'{"columns": []}'), 'b.json')},
+                        content_type='multipart/form-data')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(self.get('/api/card/t1')['tags'], ['keep', 'me'])
+        self.assertEqual(self.c.delete('/api/card/t1').status_code, 200)
+        with db.read() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM card_tags WHERE card_id = 't1'").fetchone()[0], 0)
+
+    def test_v17_database_gains_tags_and_keeps_its_cards(self):
+        import sqlite3
+        import subprocess
+        d = tempfile.mkdtemp(prefix='perkan-v17-')
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        prefix = "import os; os.environ['PERKAN_DATA_DIR']=%r; import sys; sys.path.insert(0,%r); import app, db, json\n" % (d, root)
+        subprocess.run([sys.executable, '-c', prefix + "c=app.app.test_client(); c.post('/api/card', json={'title': 'old card'})"],
+                       check=True)
+        conn = sqlite3.connect(os.path.join(d, 'perkan.db'))
+        conn.execute('DROP TABLE card_tags')                                      # added in v18
+        conn.execute('PRAGMA user_version = 17')
+        conn.commit()
+        conn.close()
+        out = subprocess.run([sys.executable, '-c', prefix + "c=app.app.test_client()\n"
+                              "print(json.dumps([[x['title'], x['tags']] for x in c.get('/api/cards').get_json()['cards']]))\n"
+                              "print(db._connect().execute('PRAGMA user_version').fetchone()[0])"],
+                             capture_output=True, text=True, check=True).stdout.split('\n')
+        self.assertEqual(json.loads(out[0]), [['old card', []]])                  # card kept, no tags
+        self.assertEqual(out[1], str(db.SCHEMA_VERSION))
+
+    def test_pages_show_and_edit_tags(self):
+        self.assertIn(b'tag-chip', self.c.get('/static/style.css').data)
+        app_js = self.c.get('/static/app.js').data.decode()
+        self.assertIn('tagChipsHtml(card.tags)', app_js)                           # board card chips
+        self.assertIn('id="editCardTags"', app_js)                                 # edit dialog box
+        self.assertGreaterEqual(app_js.count('tags: parseTagsInput('), 2)          # saved and duplicated
+        self.assertIn('tagChipsHtml(card.tags)', self.c.get('/static/list.js').data.decode())
+        self.assertIn("'tag-chip'", self.c.get('/static/sprints.js').data.decode())
+        card_js = self.c.get('/static/card.js').data.decode()
+        self.assertIn("'cpTags'", card_js)
+        self.assertIn('tags: tags.value.split', card_js)
 
 
 if __name__ == '__main__':

@@ -299,3 +299,7 @@ a.list-edit-btn{display:inline-block;color:inherit;text-decoration:none}
 .menu-item.active{background:#5b2e8a;color:#fff}
 .menu-item .mi-icon{width:20px;text-align:center;display:inline-flex;justify-content:center}
 .menu-sep{width:100%;border:0;border-top:1px solid #2a2a3a;margin:4px 0}
+
+/* Tags: small chips on board cards, list rows, sprint rows (the card page and edit dialog use a comma-separated box) */
+.card-tags{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.tag-chip{display:inline-block;font-size:11px;line-height:1.5;padding:0 8px;border-radius:10px;background:rgba(150,150,170,0.22);color:#d0d3de;border:1px solid rgba(150,150,170,0.4);white-space:nowrap}

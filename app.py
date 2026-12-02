@@ -39,6 +39,7 @@ def _sanitize_card(card):
     sanitized['title'] = str(card.get('title') or '').strip() or 'Untitled'
     sanitized['description'] = str(card.get('description') or '')
     sanitized['links'] = _clean_links(card.get('links'))
+    sanitized['tags'] = _clean_tags(card.get('tags'))
     if _truthy(card.get('meeting')):
         sanitized['meeting'] = True
     project_name = (card.get('project') or '').strip()
@@ -251,6 +252,24 @@ def _ensure_data_file():
     db.init(_normalize_board, DEFAULT_BOARD)
 
 
+MAX_TAGS = 20
+MAX_TAG_LENGTH = 40
+
+
+def _clean_tags(raw):
+    """Tags as a list of short lower-case strings: trimmed, empties and repeats dropped, first-seen order.
+    A comma-separated string is accepted too (some clients send one)."""
+    if isinstance(raw, str):
+        raw = raw.split(',')
+    cleaned = []
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            tag = ' '.join(str(item or '').split()).lower()[:MAX_TAG_LENGTH]
+            if tag and tag not in cleaned:
+                cleaned.append(tag)
+    return cleaned[:MAX_TAGS]
+
+
 def _clean_links(raw_links):
     """Return a list of {'text','url'} objects with minimal validation."""
     cleaned = []
@@ -428,7 +447,7 @@ def get_cards():
     with db.read() as conn:
         cards, total = db.list_cards(
             conn, column=args.get('column') or None, project=args.get('project') or None,
-            assignee=args.get('assignee') or None, query=args.get('query') or None,
+            assignee=args.get('assignee') or None, tag=args.get('tag') or None, query=args.get('query') or None,
             limit=limit, offset=offset or 0, include_hidden=_truthy(args.get('include_hidden')),
             meeting=_truthy(args.get('meeting')) if args.get('meeting') not in (None, '') else None,
             sprint=args.get('sprint') or None, include_closed=_truthy(args.get('include_closed')))
@@ -455,6 +474,7 @@ def create_card():
     project_name = (data.get('project') or '').strip()
     assignee = (data.get('assignee') or '').strip()
     links = _clean_links(data.get('links'))
+    tags = _clean_tags(data.get('tags'))
     meeting = _truthy(data.get('meeting'))
     position = _int_or_none(data.get('position'))  # optional index within the column
     if not title:
@@ -475,7 +495,8 @@ def create_card():
             'id': str(uuid.uuid4()),
             'title': title,
             'description': description,
-            'links': links
+            'links': links,
+            'tags': tags
         }
         if meeting:
             card['meeting'] = True
@@ -567,6 +588,8 @@ def update_card(card_id):
                 card_obj.pop('assignee', None)
         if links is not None:
             card_obj['links'] = _clean_links(links)
+        if data.get('tags') is not None:
+            card_obj['tags'] = _clean_tags(data['tags'])
         if 'meeting' in data:
             if _truthy(data['meeting']):
                 card_obj['meeting'] = True
