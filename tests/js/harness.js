@@ -25,7 +25,7 @@ function pageHtml(name) {
 const openPages = [];
 after(() => openPages.forEach((p) => p.close()));
 
-async function openPage(name, url, data) {
+async function openPage(name, url, data, opts = {}) {
   const page = { data, requests: [], errors: [] };
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => page.errors.push(e.detail || e.message));   // uncaught errors in the page's scripts
@@ -45,6 +45,7 @@ async function openPage(name, url, data) {
     pretendToBeVisual: true,
     virtualConsole,
     beforeParse(w) {
+      Object.entries(opts.localStorage || {}).forEach(([k, v]) => w.localStorage.setItem(k, v));   // choices saved by an earlier visit
       w.fetch = async (u) => { const body = JSON.parse(JSON.stringify(answer(u))); return { ok: true, status: 200, json: async () => body }; };
       w.scrollTo = (x, y) => { page.scrolledTo = [x, y]; };   // not implemented by jsdom
     },

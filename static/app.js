@@ -876,7 +876,7 @@ function refreshProjectInputs(){
 const sprintOnlyBtn = document.getElementById('sprintOnlyBtn');
 if(sprintOnlyBtn && document.getElementById('board')){
   const syncSprintOnlyBtn = ()=>{
-    setMenuToggle(sprintOnlyBtn, sprintOnlyEnabled, '', {on: 'Show all sprints', off: 'Show current sprint only'});
+    setMenuToggle(sprintOnlyBtn, !sprintOnlyEnabled);   // on = all sprints, off = the current sprint only
   };
   syncSprintOnlyBtn();
   sprintOnlyBtn.addEventListener('click', ()=>{
@@ -890,12 +890,12 @@ if(sprintOnlyBtn && document.getElementById('board')){
 // Two toggle buttons: each shows or hides one card type.
 if(document.getElementById('board')){
   [
-    {id: 'showMeetingsBtn', key: 'showMeetings', noun: 'meeting cards', get: ()=>showMeetings, set: v=>{ showMeetings = v; }},
-    {id: 'showRegularBtn', key: 'showRegular', noun: 'non-meeting cards', get: ()=>showRegular, set: v=>{ showRegular = v; }}
+    {id: 'showMeetingsBtn', key: 'showMeetings', get: ()=>showMeetings, set: v=>{ showMeetings = v; }},
+    {id: 'showRegularBtn', key: 'showRegular', get: ()=>showRegular, set: v=>{ showRegular = v; }}
   ].forEach(t => {
     const btn = document.getElementById(t.id);
     if(!btn) return;
-    const sync = ()=> setMenuToggle(btn, t.get(), t.noun);
+    const sync = ()=> setMenuToggle(btn, t.get());
     sync();
     btn.addEventListener('click', ()=>{
       t.set(!t.get());
@@ -906,11 +906,11 @@ if(document.getElementById('board')){
   });
 }
 
-// The header button shows what a click does, like the per-card one: expand while truncating, collapse otherwise.
+// The header switch "Full Description": on while cards are shown in full, off while they are truncated.
 function setTruncateBtnLabel(){
   const btn = document.getElementById('truncateBtn');
   const icon = btn && btn.querySelector('.mi-icon');
-  if(icon) icon.innerHTML = expandIconSvg(cardTruncationEnabled);
+  if(icon) icon.innerHTML = expandIconSvg(true);
   syncTruncateMenu(cardTruncationEnabled);
 }
 

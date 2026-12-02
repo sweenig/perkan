@@ -298,6 +298,13 @@ a.list-edit-btn{display:inline-block;color:inherit;text-decoration:none}
 .menu-item:hover,.menu-item:focus-visible{background:rgba(183,142,245,0.18);outline:none}
 .menu-item.active{background:#5b2e8a;color:#fff}
 .menu-item .mi-icon{width:20px;text-align:center;display:inline-flex;justify-content:center}
+/* Filter switches: the label stays put and the track on the right slides left (off) or right (on); the row is not filled */
+.menu-switch .mi-text{flex:1}
+.menu-switch .mi-track{position:relative;flex:none;width:34px;height:18px;margin-left:auto;border-radius:9px;background:#3a3a4d;border:1px solid #55556b;box-sizing:border-box;transition:background .15s,border-color .15s}
+.menu-switch .mi-track::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#c9cbd6;transition:transform .15s,background .15s}
+.menu-switch.on .mi-track{background:#7a46b8;border-color:#b78ef5}
+.menu-switch.on .mi-track::after{transform:translateX(16px);background:#fff}
+.menu-switch:focus-visible .mi-track{box-shadow:0 0 0 2px #b78ef5}
 .menu-sep{width:100%;border:0;border-top:1px solid #2a2a3a;margin:4px 0}
 
 /* Tags: small chips on board cards, list rows, sprint rows (the card page and edit dialog use a comma-separated box) */

@@ -3,8 +3,8 @@
 {% macro nav(key, href, icon, label) -%}
 <a href="{{ href }}" class="menu-item{% if view == key %} active{% endif %}"{% if view == key %} aria-current="page"{% endif %} role="menuitem"><span class="mi-icon">{{ icon }}</span><span class="mi-text">{{ label }}</span></a>
 {%- endmacro %}
-{% macro toggle(id, icon, on_by_default=True) -%}
-<button type="button" id="{{ id }}" class="menu-item{% if on_by_default %} active{% endif %}" role="menuitemcheckbox" aria-pressed="{{ 'true' if on_by_default else 'false' }}"><span class="mi-icon">{{ icon }}</span><span class="mi-text"></span></button>
+{% macro toggle(id, icon, label, on_by_default=True) -%}
+<button type="button" id="{{ id }}" class="menu-item menu-switch{% if on_by_default %} on{% endif %}" role="menuitemcheckbox" aria-checked="{{ 'true' if on_by_default else 'false' }}" aria-label="{{ label }}"><span class="mi-icon">{{ icon }}</span><span class="mi-text">{{ label }}</span><span class="mi-track" aria-hidden="true"></span></button>
 {%- endmacro %}
 <div class="menu" id="mainMenu">
   <button type="button" id="menuBtn" class="menu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="menuFlyout" title="Menu" aria-label="Menu">☰</button>
@@ -18,18 +18,18 @@
       {% if view in ('board', 'list', 'sprints') %}
       <hr class="menu-sep">
       {% if view == 'board' %}
-      {{ toggle('sprintOnlyBtn', '🏃', False) }}
+      {{ toggle('sprintOnlyBtn', '🏃', 'All Sprints', True) }}
       {% endif %}
       {% if view == 'sprints' %}
-      {{ toggle('showClosedBtn', '🔒', False) }}
-      {{ toggle('showDoneBtn', '✔') }}
+      {{ toggle('showClosedBtn', '🔒', 'Closed sprints', False) }}
+      {{ toggle('showDoneBtn', '✔', 'Done cards') }}
       {% endif %}
       {% if view in ('board', 'sprints') %}
-      {{ toggle('showMeetingsBtn', '📅') }}
-      {{ toggle('showRegularBtn', '☑') }}
+      {{ toggle('showMeetingsBtn', '📅', 'Meeting cards') }}
+      {{ toggle('showRegularBtn', '☑', 'Non-Meeting cards') }}
       {% endif %}
       {% if view in ('board', 'list') %}
-      {{ toggle('truncateBtn', '↕', False) }}
+      {{ toggle('truncateBtn', '↕', 'Full Description', False) }}
       {% endif %}
       {% endif %}
       <hr class="menu-sep">
