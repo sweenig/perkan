@@ -10,7 +10,7 @@ docker compose up --build -d      # http://localhost:5000 (set HOST_PORT to chan
 
 Or without Docker: `pip install -r requirements.txt && python app.py`.
 
-Data lives in `data/perkan.db`. To back it up, copy the whole `data` directory (the `-wal` and `-shm` files belong with it). The UI's Download/Import buttons also give a portable JSON backup.
+Data lives in `data/perkan.db`. To back it up, copy the whole `data` directory (the `-wal` and `-shm` files belong with it). The UI's Download/Import buttons also give a portable JSON backup. When an upgrade has to change the database's schema, Perkan first copies it to `data/perkan.db.before-v<old version>-<UTC time>` (never pruned; delete old ones when you no longer need them), and refuses to start if that copy fails.
 
 Connect Claude Code: `claude mcp add --transport http perkan http://localhost:5000/mcp`
 
