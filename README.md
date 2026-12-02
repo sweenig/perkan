@@ -22,6 +22,7 @@ Columns are workflow status. A sprint is a time box that cards belong to, so the
 
 - **Only the active sprint's cards leave the first column.** A backlog card (or one in another sprint) stays in To Do until it joins the active sprint. Joining and moving in one update is fine.
 - **Cards created past the first column join the active sprint.** Add a card straight to In Progress or Done and it lands in the sprint, flagged "added mid-sprint". Pass `sprint: "backlog"` to opt out. With no active sprint it stays in the backlog.
+- **Every sprint has a start date, never after its end date.** Leave it out and it is today, or, while a sprint is active, the date that sprint ends (completing a sprint makes the next one the same way). A start date can't be cleared, and a request that would start after it ends is refused.
 - **Sprints are never closed automatically.** One is active at a time; past its end date it shows "ended N days ago" until you complete it. Completing offers to carry unfinished cards to the next sprint, send them to the backlog, or leave them.
 - **Done cards of a closed sprint are hidden** from the board and `list_cards`. `include_closed=true` or a `sprint` filter shows them.
 - The board's **🏃 Current sprint** button hides everything outside the active sprint (your choice is remembered in the browser).

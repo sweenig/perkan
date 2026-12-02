@@ -64,6 +64,12 @@
 .ps-layout .bu-project{margin:0}
 .ps-sprint{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
 .ps-sprint .bu-sub{margin:0}
+.ps-all{font-size:13px;color:#e6e8ee;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.bu-select:disabled{opacity:.5;cursor:not-allowed}
+.bu-group th{padding:0;background:#1b1b25;border-bottom:1px solid #3a3a4d}
+.bu-group-btn{all:unset;box-sizing:border-box;display:flex;justify-content:space-between;gap:12px;width:100%;padding:8px;cursor:pointer;font-weight:600;color:#e6e8ee}
+.bu-group-btn:hover,.bu-group-btn:focus-visible{background:rgba(183,142,245,.14)}
+.bu-group-sum{font-weight:400;color:#a0a4ad}
 .bu-project-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .bu-project-head h2{margin:0 12px 0 0}
 .bu-select-sm{font-size:14px}

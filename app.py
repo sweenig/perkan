@@ -846,19 +846,25 @@ def sprint_burnup(sprint_id):
             return jsonify({'error': str(err)}), err.status
 
 
+@app.route('/api/sprints/time-by-project', methods=['GET'])
+def time_by_project_all_sprints():
+    """Minutes by project summed over every sprint that has started. See db.time_by_project_all_sprints."""
+    with db.read() as conn:
+        return jsonify(db.time_by_project_all_sprints(conn))
+
+
 @app.route('/api/project-summary', methods=['GET'])
 def project_summary():
     """Time spent on one project's cards: ?project=<name> (required), ?bucket=day (default), week or month;
-    ?hide_non_working=true|false overrides the saved setting (daily buckets only).
+    ?hide_empty=true leaves days/weeks/months with no work off the axis.
     See db.project_summary."""
     name = request.args.get('project')
     if not name:
         return jsonify({'error': 'project is required'}), 400
     with db.read() as conn:
         try:
-            hide = request.args.get('hide_non_working')
             return jsonify(db.project_summary(conn, name, bucket=request.args.get('bucket') or 'day',
-                                              hide_non_working=None if hide in (None, '') else hide))
+                                              hide_empty=db.is_true(request.args.get('hide_empty'))))
         except db.SprintError as err:
             return jsonify({'error': str(err)}), err.status
 

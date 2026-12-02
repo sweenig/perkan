@@ -2,24 +2,45 @@
 // Data: GET /api/sprint/<id|active>/burnup (by_project) and GET /api/project-summary. The URL keeps the choices:
 // ?sprint=<id> (default: the active sprint), ?project=<name>, ?pbucket=day|week|month and ?phide=1|0.
 
-// ---- time by project, for one sprint
+// ---- time by project: one sprint, or every sprint that has started
+const allSprints = () => params().get('allsprints') === '1';
+
 async function showSprintPie() {
+  const all = allSprints();
   const ref = params().get('sprint') || 'active';
   if (pieChart) { pieChart.destroy(); pieChart = null; }
   $('buPieWrap').hidden = true;
   $('buPieEmpty').hidden = true;
   $('buSub').textContent = '';
+  $('psAll').checked = all;
+  $('psSprint').disabled = all || !$('psSprint').options.length || $('psSprint').options[0].value === '';
+  $('psPieNote').textContent = all
+    ? "Minutes the cards spent in working columns while they were in a sprint, added up over every sprint that has started. A carried-over card counts in each sprint only for the time it was there."
+    : "Same measure as the burn-up: minutes the sprint's cards spent in working columns. Cards worked in parallel each count.";
   let data;
   try {
-    data = await api(`/api/sprint/${encodeURIComponent(ref)}/burnup?step=day`);
+    data = await api(all ? '/api/sprints/time-by-project' : `/api/sprint/${encodeURIComponent(ref)}/burnup?step=day`);
   } catch (err) {
     $('buPieEmpty').hidden = false;
     $('buPieEmpty').textContent = err.message + (ref === 'active' ? '. Pick a sprint above, or start one on the Sprints page.' : '.');
     return;
   }
-  $('psSprint').value = data.sprint.id;
+  if (all) {
+    $('buSub').textContent = `${data.sprints} sprints`;
+    $('buPieEmpty').textContent = 'No time was spent in any sprint yet.';
+  } else {
+    $('psSprint').value = data.sprint.id;
+    $('buPieEmpty').textContent = 'No time was spent in this sprint yet.';
+  }
   renderPie(data);
 }
+
+$('psAll').addEventListener('change', () => {
+  const p = params();
+  if ($('psAll').checked) p.set('allsprints', '1'); else p.delete('allsprints');
+  history.replaceState(null, '', `?${p}`);
+  showSprintPie();
+});
 
 function buildSprintSelect(sprints) {
   const select = $('psSprint');
@@ -84,7 +105,7 @@ function renderPie(data) {
 
 // ---- project summary: time on one project's cards, by day / week / month, by card, and a table
 let projHidden = false;
-const projHideQuery = () => { const h = params().get('phide'); return h === '1' ? '&hide_non_working=true' : (h === '0' ? '&hide_non_working=false' : ''); };
+const projHideQuery = () => (params().get('phide') === '1' ? '&hide_empty=true' : '');   // empty days/weeks/months are shown unless asked
 let projBars = null, projPie = null, projects = [];
 const projBucket = () => (['week', 'month'].includes(params().get('pbucket')) ? params().get('pbucket') : 'day');
 
@@ -125,7 +146,7 @@ async function showProject() {
   if (name) p.set('project', name); else p.delete('project');
   history.replaceState(null, '', `?${p}`);
   $('buProjBucket').hidden = !name;
-  $('buProjHide').hidden = !name || bucket !== 'day';
+  $('buProjHide').hidden = !name;
   $('buProjDonutBtn').hidden = !name;
   applyDonut();
   $('buProjEmpty').hidden = !!name;
@@ -140,10 +161,11 @@ async function showProject() {
     return;
   }
   const hideBtn = $('buProjHide');
-  hideBtn.setAttribute('aria-pressed', String(!!d.hide_non_working));
-  hideBtn.textContent = d.hide_non_working ? 'Show non-working time' : 'Hide non-working time';
-  hideBtn.title = d.hide_non_working ? `${d.hidden_days} non-working days are left off; their time is added to the next working day.` : '';
-  projHidden = !!d.hide_non_working;
+  const unit = { day: 'days', week: 'weeks', month: 'months' }[d.bucket];
+  hideBtn.setAttribute('aria-pressed', String(!!d.hide_empty));
+  hideBtn.textContent = d.hide_empty ? `Show empty ${unit}` : `Hide empty ${unit}`;
+  hideBtn.title = d.hide_empty ? `${d.hidden_buckets} ${unit} with no work are left off the axis; all the time is still in the bars.` : '';
+  projHidden = !!d.hide_empty;
   const text = '#e6e8ee', grid = '#2a2a3a';
   $('buProjTotal').textContent = d.first
     ? `${fmtMinutesBoth(d.total_minutes)} worked across ${d.cards.length} cards, ${fmtDate(d.first, { month: 'short', day: 'numeric', year: 'numeric' })} to ${fmtDate(d.last, { month: 'short', day: 'numeric', year: 'numeric' })}.`
@@ -192,35 +214,42 @@ async function showProject() {
     });
   }
   projCards = d.cards;
+  projSprints = d.sprints || [];
   renderProjTable();
 }
 
 // the card table: click a header to sort by it (again to reverse); default is completed date, newest first
 const PROJ_COLS = [
   { key: 'title', label: 'Card', text: true, value: (c) => c.title },
-  { key: 'column', label: 'Column', text: true, value: (c) => c.column },
-  { key: 'sprint', label: 'Sprint', text: true, value: (c) => c.sprint },
+  { key: 'column', label: 'Status', text: true, value: (c) => c.column },
   { key: 'minutes', label: 'Work minutes', value: (c) => c.minutes },
+  { key: 'hours', label: 'Work hours', value: (c) => c.minutes },
   { key: 'completed', label: 'Completed', value: (c) => c.completed_at },
 ];
-let projCards = [], projSort = { key: 'completed', dir: 'desc' };
+const NUM_FROM = 2;       // from Work minutes on, the columns are numbers/dates and align right
+let projCards = [], projSprints = [], projSort = { key: 'completed', dir: 'desc' };
+const collapsedSprints = new Set();      // sprint ids (or 'none') whose cards are folded away; kept while the page is open
 
-function renderProjTable() {
+function sortedCards(cards) {
   const col = PROJ_COLS.find((c) => c.key === projSort.key);
   const sign = projSort.dir === 'asc' ? 1 : -1;
-  // empty values (not completed, no sprint, unknown time) go last whichever way it is sorted
+  // empty values (not completed, unknown time) go last whichever way it is sorted
   const empty = (v) => v === null || v === undefined || v === '';
-  const rows = [...projCards].sort((a, b) => {
+  return [...cards].sort((a, b) => {
     const x = col.value(a), y = col.value(b);
     if (empty(x) || empty(y)) return empty(x) === empty(y) ? 0 : (empty(x) ? 1 : -1);
     const r = col.text ? String(x).localeCompare(String(y), undefined, { sensitivity: 'base' }) : (x < y ? -1 : (x > y ? 1 : 0));
     return r * sign || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
   });
+}
+
+// the card table is grouped by sprint (each group folds); a header click sorts the cards inside every group
+function renderProjTable() {
   const done = (iso) => (iso ? fmtDate(iso.slice(0, 10), { month: 'short', day: 'numeric', year: 'numeric' }) : '');
   const t = el('table', 'bu-table');
   const head = el('tr');
   PROJ_COLS.forEach((c, i) => {
-    const th = el('th', i >= 3 ? 'num' : '');
+    const th = el('th', i >= NUM_FROM ? 'num' : '');
     const active = c.key === projSort.key;
     th.setAttribute('aria-sort', active ? (projSort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
     const btn = el('button', 'bu-sort', c.label + (active ? (projSort.dir === 'asc' ? ' \u25B2' : ' \u25BC') : ''));
@@ -233,24 +262,47 @@ function renderProjTable() {
     head.appendChild(th);
   });
   t.appendChild(el('thead')).appendChild(head);
-  const body = el('tbody');
-  rows.forEach((c) => {
-    const tr = el('tr');
-    [c.title, c.column, c.sprint || '', c.minutes === null ? 'unknown' : c.minutes.toLocaleString(), done(c.completed_at)]
-      .forEach((cell, i) => {
-        const td = el('td', i >= 3 ? 'num' : '');
-        if (i === 0) {        // the card's own page
-          const a = el('a', '', cell);
-          a.href = `/card/${encodeURIComponent(c.id)}`;
-          td.appendChild(a);
-        } else {
-          td.textContent = cell;
-        }
-        tr.appendChild(td);
-      });
+  const groups = projSprints.map((sp) => ({ id: sp.id, label: sp.name, state: sp.state, cards: projCards.filter((c) => c.sprint_id === sp.id) }));
+  const loose = projCards.filter((c) => !c.sprint_id || !projSprints.some((sp) => sp.id === c.sprint_id));
+  if (loose.length) groups.push({ id: 'none', label: 'No sprint', state: '', cards: loose });
+  groups.filter((g) => g.cards.length).forEach((g) => {
+    const open = !collapsedSprints.has(g.id);
+    const body = el('tbody');
+    const total = g.cards.reduce((a, c) => a + (c.minutes || 0), 0);
+    const tr = el('tr', 'bu-group');
+    const th = el('th');
+    th.colSpan = PROJ_COLS.length;
+    const btn = el('button', 'bu-group-btn', `${open ? '\u25BE' : '\u25B8'} ${g.label}${g.state ? ` \u00B7 ${g.state}` : ''}`);
+    btn.type = 'button';
+    btn.setAttribute('aria-expanded', String(open));
+    btn.appendChild(el('span', 'bu-group-sum', `${g.cards.length} ${g.cards.length === 1 ? 'card' : 'cards'} \u00B7 ${fmtMinutes(total)}`));
+    btn.addEventListener('click', () => {
+      if (collapsedSprints.has(g.id)) collapsedSprints.delete(g.id); else collapsedSprints.add(g.id);
+      renderProjTable();
+    });
+    th.appendChild(btn);
+    tr.appendChild(th);
     body.appendChild(tr);
+    if (open) {
+      sortedCards(g.cards).forEach((c) => {
+        const row = el('tr');
+        [c.title, c.column, c.minutes === null ? 'unknown' : c.minutes.toLocaleString(),
+          c.minutes === null ? 'unknown' : (c.minutes / 60).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), done(c.completed_at)].forEach((cell, i) => {
+          const td = el('td', i >= NUM_FROM ? 'num' : '');
+          if (i === 0) {        // the card's own page
+            const a = el('a', '', cell);
+            a.href = `/card/${encodeURIComponent(c.id)}`;
+            td.appendChild(a);
+          } else {
+            td.textContent = cell;
+          }
+          row.appendChild(td);
+        });
+        body.appendChild(row);
+      });
+    }
+    t.appendChild(body);
   });
-  t.appendChild(body);
   const box = $('buProjTable');
   box.textContent = '';
   box.appendChild(t);

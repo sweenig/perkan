@@ -337,23 +337,25 @@ TOOLS = [
                      'end, added (cards added after it started), and committed/completed/carried for closed ones. Also returns today\'s date.',
      _obj({'include_closed': {'type': 'boolean'}}), _tool_list_sprints),
     ('create_sprint', 'Create a planned sprint ending at the END of end_date. name defaults to "Sprint mm/dd". '
+                      'Every sprint has a start_date, never after end_date; when omitted it is today, or, while a sprint is '
+                      'active, the date that sprint ends. '
                       'start:true starts it right away (fails if another sprint is active). A sprint is a time box '
                       'that cards belong to (card.sprint); columns stay the workflow status. No sprint = backlog.',
      _obj({'end_date': _DATE, 'name': _STR, 'goal': _STR, 'start_date': _DATE, 'start': {'type': 'boolean'}},
           ['end_date']),
      _tool_create_sprint),
-    ('update_sprint', 'Rename a planned or active sprint, set its goal, or change its dates. An empty start_date clears it on a planned sprint (an active sprint keeps one).',
+    ('update_sprint', 'Rename a planned or active sprint, set its goal, or change its dates. A sprint always keeps a start_date (an empty one is refused) and it cannot be after the end_date.',
      _obj({'id': _STR, 'name': _STR, 'goal': _STR, 'start_date': _DATE, 'end_date': _DATE}, ['id']),
      _tool_update_sprint),
     ('delete_sprint', 'Delete a sprint; its cards go back to the backlog.', _obj({'id': _STR}, ['id']),
      _tool_delete_sprint),
-    ('start_sprint', 'Start a planned sprint (start_date defaults to the date already set on the sprint, else today). Only one sprint can be active.',
+    ('start_sprint', 'Start a planned sprint (start_date defaults to the date already set on the sprint). Only one sprint can be active.',
      _obj({'id': _STR, 'start_date': _DATE}, ['id']), _tool_start_sprint),
     ('complete_sprint', 'Close the active sprint. unfinished (cards not in a done column): carry_over (default) '
                         'moves them to the next sprint keeping their column; backlog takes them out of any sprint; '
                         'leave keeps them in the closed sprint. For carry_over the next sprint is next_sprint (a '
                         'planned sprint id) or a new one made from next_end_date (default: this sprint\'s end + 7 '
-                        'days), optional next_start_date and next_name; start_next starts it (on its start date if set, else today). Done cards stay in the closed sprint and '
+                        'days), optional next_start_date (default: this sprint\'s end date) and next_name; start_next starts it on its start date. Done cards stay in the closed sprint and '
                         'disappear from the board. Returns committed (the set at the start) / added (cards added mid-sprint) / completed / unfinished counts.',
      _obj({'id': _STR, 'unfinished': {'type': 'string', 'enum': ['carry_over', 'backlog', 'leave']},
            'next_sprint': dict(_STR, description='Id of a planned sprint to receive the unfinished cards.'),
