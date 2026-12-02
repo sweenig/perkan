@@ -159,12 +159,6 @@
   margin-top: 20px;
 }
 
-.view-switcher {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-
 .view-link {
   padding: 6px 12px;
   border-radius: 6px;
@@ -181,12 +175,6 @@
 .view-link:hover {
   background: rgba(183, 142, 245, 0.14);
   border-color: #b78ef5;
-}
-
-.view-link.active {
-  background: #5b2e8a;
-  color: #fff;
-  border-color: #5b2e8a;
 }
 
 a.view-link {

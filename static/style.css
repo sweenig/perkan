@@ -6,10 +6,8 @@ a{color:#8bb9ff}
 body{font-family:Segoe UI,Roboto,Arial;background:#0b0b12;color:#e6e8ee;margin:0;padding:0;height:100vh;min-height:100vh;display:flex;flex-direction:column}
 header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:#131320;border-bottom:1px solid #2a2a3a}
 .header-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:nowrap}
-.view-switcher{display:flex;gap:8px;align-items:center}
 .view-link{padding:6px 12px;border-radius:6px;text-decoration:none;font-weight:600;font-size:14px;color:#b78ef5;background:transparent;border:1px solid #3a3a4d;cursor:pointer;transition:all 0.2s ease;font-family:inherit;display:inline-flex;align-items:center}
 .view-link:hover{background:rgba(183,142,245,0.14);border-color:#b78ef5}
-.view-link.active{background:#5b2e8a;color:#fff;border-color:#5b2e8a}
 .project-filters{flex:1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:32px}
 .project-filters-empty{font-size:13px;color:#a0a4ad}
 .project-filter-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid rgba(183,142,245,0.4);border-radius:999px;padding:6px 12px;background:#1d1730;color:#efe6ff;font-weight:600;font-size:13px;font-family:inherit;cursor:pointer;transition:background 0.2s ease,border-color 0.2s ease,color 0.2s ease,box-shadow 0.2s ease;box-shadow:0 1px 2px rgba(0,0,0,0.4)}
