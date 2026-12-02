@@ -35,6 +35,11 @@ def board_fixture():
     }
 
 
+def day(n=0):
+    """The date n days from today (as the app sees it) as yyyy-mm-dd, so date-bound tests never go stale."""
+    return (datetime.datetime.strptime(db.today(), '%Y-%m-%d') + datetime.timedelta(days=n)).strftime('%Y-%m-%d')
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         with db.write() as conn:
@@ -315,7 +320,8 @@ class McpTests(Base):
         self.assert_invariants()
 
     def test_sprint_tools(self):
-        sp = self.call('create_sprint', end_date='2026-12-01', start='true')
+        sp = self.call('create_sprint', end_date=day(3), start='true')
+        self.assertEqual(sp['start_date'], day(0))           # no start_date given: today
         self.assertEqual(sp['state'], 'active')
         card = self.call('create_card', title='s', sprint='active')
         self.assertEqual(card['sprint'], sp['id'])
@@ -776,7 +782,8 @@ class FirstColumnGateTests(Base):
 
 
 class SprintTests(Base):
-    def mk(self, end='2026-12-01', **kw):
+    def mk(self, end=None, **kw):
+        end = end or day(3)
         r = self.c.post('/api/sprint', json=dict(end_date=end, **kw))
         self.assertEqual(r.status_code, 201, r.get_json())
         return r.get_json()
@@ -791,14 +798,14 @@ class SprintTests(Base):
         self.assertEqual(self.c.post('/api/sprint', json={}).status_code, 400)
         self.assertEqual(self.c.post('/api/sprint', json={'end_date': '12/01'}).status_code, 400)
         self.assertEqual(self.c.post('/api/sprint', json={'end_date': '2026-02-30'}).status_code, 400)
-        self.assertEqual(self.c.post('/api/sprint', json={'end_date': '2026-12-01', 'start_date': '2026-12-05'}).status_code, 400)
+        self.assertEqual(self.c.post('/api/sprint', json={'end_date': day(3), 'start_date': day(5)}).status_code, 400)   # starts after it ends
         sp = self.mk()
         self.assertEqual(sp['state'], 'planned')
-        self.assertEqual(sp['name'], 'Sprint 12/01')
+        self.assertEqual(sp['name'], 'Sprint ' + day(3)[5:].replace('-', '/'))
         self.assertEqual(self.mk(name='Mine')['name'], 'Mine')
 
     def test_only_one_active_sprint(self):
-        a, b = self.mk('2026-12-01'), self.mk('2026-12-08')
+        a, b = self.mk(day(3)), self.mk(day(10))
         self.assertEqual(self.c.post('/api/sprint/%s/start' % a['id']).get_json()['state'], 'active')
         r = self.c.post('/api/sprint/%s/start' % b['id'])
         self.assertEqual(r.status_code, 400)
@@ -818,12 +825,12 @@ class SprintTests(Base):
         self.assertEqual([(h['from'], h['to']) for h in hist], [(None, a['id']), (a['id'], None)])
 
     def test_complete_carry_over(self):
-        a = self.mk('2026-12-01')
+        a = self.mk(day(3))
         self.c.post('/api/sprint/%s/start' % a['id'])
         for cid in ('t1', 'd1', 'd2'):
             self.c.put('/api/card/' + cid, json={'sprint': a['id']})
         self.c.put('/api/card/d2', json={'column': 'done'})
-        r = self.c.post('/api/sprint/%s/complete' % a['id'], json={'next_end_date': '2026-12-08'})
+        r = self.c.post('/api/sprint/%s/complete' % a['id'], json={'next_end_date': day(10)})
         self.assertEqual(r.status_code, 200, r.get_json())
         j = r.get_json()
         self.assertEqual((j['committed'], j['completed'], j['unfinished']), (3, 1, 2))
@@ -831,7 +838,7 @@ class SprintTests(Base):
         self.assertEqual(j['sprint']['carried'], 2)
         nxt = j['next_sprint']
         self.assertEqual(nxt['state'], 'planned')
-        self.assertEqual(nxt['end_date'], '2026-12-08')
+        self.assertEqual((nxt['start_date'], nxt['end_date']), (day(3), day(10)))      # the next sprint starts when this one ends
         cards = {c['id']: c for c in self.get('/api/cards?sprint=%s' % nxt['id'])['cards']}
         self.assertEqual(set(cards), {'t1', 'd1'})
         self.assertEqual(cards['d1']['column'], 'doing')               # status is kept
@@ -849,7 +856,7 @@ class SprintTests(Base):
         self.assertEqual(self.c.put('/api/card/t2', json={'sprint': a['id']}).status_code, 400)
 
     def test_mid_sprint_additions(self):
-        a = self.mk('2026-12-01')
+        a = self.mk(day(3))
         self.c.put('/api/card/t1', json={'sprint': a['id']})            # planned before the start
         self.c.post('/api/sprint/%s/start' % a['id'])
         with db.write() as conn:                                        # pretend it started an hour ago
@@ -873,7 +880,7 @@ class SprintTests(Base):
         self.assertEqual((j['committed'], j['added'], j['sprint']['added']), (1, 1, 1))
 
     def test_stats_by_sprint(self):
-        a = self.mk('2026-12-01')
+        a = self.mk(day(3))
         self.c.post('/api/sprint/%s/start' % a['id'])
         for cid in ('t1', 'd1'):
             self.c.put('/api/card/' + cid, json={'sprint': a['id']})
@@ -887,37 +894,60 @@ class SprintTests(Base):
         self.assertEqual([c['id'] for c in st['cards']], ['d1'])        # t1 went back to the backlog
 
     def test_complete_default_next_week_and_start_next(self):
-        a = self.mk('2026-12-01')
+        a = self.mk(day(3))
         self.c.post('/api/sprint/%s/start' % a['id'])
         self.c.put('/api/card/t1', json={'sprint': a['id']})
         j = self.c.post('/api/sprint/%s/complete' % a['id'], json={'start_next': True}).get_json()
-        self.assertEqual(j['next_sprint']['end_date'], '2026-12-08')
+        self.assertEqual((j['next_sprint']['start_date'], j['next_sprint']['end_date']), (day(3), day(10)))
         self.assertEqual(j['next_sprint']['state'], 'active')
 
     def test_complete_next_start_date_is_kept_when_started(self):
-        a = self.mk('2026-12-01')
+        a = self.mk(day(3))
         self.c.post('/api/sprint/%s/start' % a['id'])
         self.c.put('/api/card/t1', json={'sprint': a['id']})
         j = self.c.post('/api/sprint/%s/complete' % a['id'],
-                        json={'next_end_date': '2026-12-11', 'next_start_date': '2026-12-07', 'start_next': True}).get_json()
-        self.assertEqual(j['next_sprint']['start_date'], '2026-12-07')
-        self.assertEqual(j['next_sprint']['end_date'], '2026-12-11')
+                        json={'next_end_date': day(14), 'next_start_date': day(8), 'start_next': True}).get_json()
+        self.assertEqual(j['next_sprint']['start_date'], day(8))
+        self.assertEqual(j['next_sprint']['end_date'], day(14))
         self.assertEqual(j['next_sprint']['state'], 'active')
 
     def test_planned_sprint_start_date_survives_start(self):
-        a = self.c.post('/api/sprint', json={'end_date': '2026-12-11', 'start_date': '2026-12-07'}).get_json()
-        self.assertEqual(a['start_date'], '2026-12-07')
-        self.c.put('/api/sprint/%s' % a['id'], json={'start_date': '2026-12-08'})
+        a = self.c.post('/api/sprint', json={'end_date': day(14), 'start_date': day(7)}).get_json()
+        self.assertEqual(a['start_date'], day(7))
+        self.c.put('/api/sprint/%s' % a['id'], json={'start_date': day(8)})
         j = self.c.post('/api/sprint/%s/start' % a['id']).get_json()
-        self.assertEqual(j['start_date'], '2026-12-08')
+        self.assertEqual(j['start_date'], day(8))
 
-    def test_active_sprint_cannot_lose_its_start_date(self):
-        a = self.mk('2026-12-01')
+    def test_a_sprint_cannot_lose_its_start_date(self):
+        a = self.mk(day(3))
+        self.assertEqual(self.c.put('/api/sprint/%s' % a['id'], json={'start_date': ''}).status_code, 400)       # planned
         self.c.post('/api/sprint/%s/start' % a['id'])
-        self.assertEqual(self.c.put('/api/sprint/%s' % a['id'], json={'start_date': ''}).status_code, 400)
+        self.assertEqual(self.c.put('/api/sprint/%s' % a['id'], json={'start_date': ''}).status_code, 400)       # active
+        self.assertEqual(self.get('/api/sprints')['sprints'][0]['start_date'], day(0))
+
+    def test_start_date_defaults_to_today_or_to_the_end_of_the_active_sprint(self):
+        a = self.mk(day(3))
+        self.assertEqual(a['start_date'], day(0))                          # nothing active: today
+        self.c.post('/api/sprint/%s/start' % a['id'])
+        b = self.mk(day(10))
+        self.assertEqual(b['start_date'], day(3))                          # a sprint is active: the day it ends
+        self.assertEqual(self.mk(day(10), start_date=day(5))['start_date'], day(5))    # a given date is kept
+        r = self.c.post('/api/sprint', json={'end_date': day(2)})          # would start on day(3), after it ends
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('after end_date', r.get_json()['error'])
+        self.assertIn('active sprint ends', r.get_json()['error'])
+        self.assertEqual(self.c.post('/api/sprint', json={'end_date': day(-2)}).status_code, 400)     # today > a past end date
+
+    def test_a_sprint_cannot_start_after_it_ends(self):
+        a = self.mk(day(3))
+        self.assertEqual(self.c.put('/api/sprint/%s' % a['id'], json={'start_date': day(4)}).status_code, 400)
+        self.assertEqual(self.c.put('/api/sprint/%s' % a['id'], json={'end_date': day(-1)}).status_code, 400)   # ends before it starts (today)
+        self.c.post('/api/sprint/%s/start' % a['id'])
+        self.assertEqual(self.c.post('/api/sprint/%s/complete' % a['id'], json={'next_end_date': day(1), 'next_start_date': day(2)}).status_code, 400)
+        self.assertEqual(self.get('/api/sprints')['sprints'][0]['state'], 'active')            # the refused completion changed nothing
 
     def test_complete_into_existing_planned_sprint(self):
-        a, b = self.mk('2026-12-01'), self.mk('2026-12-08')
+        a, b = self.mk(day(3)), self.mk(day(10))
         self.c.post('/api/sprint/%s/start' % a['id'])
         self.c.put('/api/card/t1', json={'sprint': a['id']})
         j = self.c.post('/api/sprint/%s/complete' % a['id'], json={'next_sprint': b['id']}).get_json()
@@ -927,7 +957,7 @@ class SprintTests(Base):
 
     def test_complete_backlog_and_leave(self):
         for mode, expect in (('backlog', None), ('leave', 'A')):
-            a = self.mk('2026-12-01')
+            a = self.mk(day(3))
             self.c.post('/api/sprint/%s/start' % a['id'])
             self.c.put('/api/card/t1', json={'sprint': a['id']})
             j = self.c.post('/api/sprint/%s/complete' % a['id'], json={'unfinished': mode}).get_json()
@@ -941,7 +971,7 @@ class SprintTests(Base):
         self.assertEqual(self.c.post('/api/sprint/%s/complete' % bad['id'], json={'unfinished': 'x'}).status_code, 400)
 
     def test_complete_requires_active_and_overdue_marker(self):
-        a = self.mk('2000-01-01')
+        a = self.mk('2000-01-01', start_date='2000-01-01')
         self.assertEqual(self.c.post('/api/sprint/%s/complete' % a['id']).status_code, 400)   # still planned
         self.c.post('/api/sprint/%s/start' % a['id'], json={'start_date': '2000-01-01'})
         sp = self.get('/api/sprints')['sprints'][0]
@@ -949,17 +979,17 @@ class SprintTests(Base):
         self.assertEqual(sp['state'], 'active')                                              # no auto-close
 
     def test_update_and_delete(self):
-        a = self.mk('2026-12-01')
+        a = self.mk(day(3))
         self.c.put('/api/card/t1', json={'sprint': a['id']})
-        r = self.c.put('/api/sprint/%s' % a['id'], json={'name': 'Renamed', 'end_date': '2026-12-03'})
-        self.assertEqual((r.get_json()['name'], r.get_json()['end_date']), ('Renamed', '2026-12-03'))
-        self.assertEqual(self.c.put('/api/sprint/%s' % a['id'], json={'start_date': '2027-01-01'}).status_code, 400)
+        r = self.c.put('/api/sprint/%s' % a['id'], json={'name': 'Renamed', 'end_date': day(1)})
+        self.assertEqual((r.get_json()['name'], r.get_json()['end_date']), ('Renamed', day(1)))
+        self.assertEqual(self.c.put('/api/sprint/%s' % a['id'], json={'start_date': day(60)}).status_code, 400)
         self.assertEqual(self.c.delete('/api/sprint/%s' % a['id']).status_code, 200)
         self.assertIsNone(self.sprint_of('t1'))
         self.assertEqual(self.c.delete('/api/sprint/%s' % a['id']).status_code, 404)
 
     def test_export_import_keeps_sprints(self):
-        a = self.mk('2026-12-01')
+        a = self.mk(day(3))
         self.c.put('/api/card/t1', json={'sprint': a['id']})
         exported = self.c.get('/api/board/export').get_json()
         import io
@@ -1314,9 +1344,9 @@ class BurnupTests(Base):
         self.assertEqual(sum(r['minutes'] for r in out['by_project']), sum(mins.values()))
         self.assertEqual(out['by_project'][0]['minutes'], max(r['minutes'] for r in out['by_project']))   # biggest first
 
-    def test_by_project_is_empty_without_a_start_date(self):
+    def test_by_project_is_empty_for_a_sprint_with_no_time_yet(self):
         with db.write() as conn:
-            sid = db.create_sprint(conn, '2026-12-01', name='Later')
+            sid = db.create_sprint(conn, day(14), name='Later', start_date=day(7))
         with db.read() as conn:
             self.assertEqual(db.sprint_burnup(conn, sid, now=self.NOW)['by_project'], [])
 
@@ -1398,15 +1428,11 @@ class BurnupTests(Base):
             conn.execute("UPDATE sprints SET started_at = NULL WHERE id = ?", (self.sid,))
         self.assertEqual(self.burnup()['added_minutes'], 0)        # no start moment: nothing can be "after" it
 
-    def test_no_work_column_and_unstarted_sprint_say_so(self):
+    def test_no_work_column_says_so(self):
         self.c.put('/api/column/doing', json={'counts_as_work': False})
         out = self.burnup()
         self.assertEqual(out['total_minutes'], 0)
         self.assertTrue(any('Counts as work' in n for n in out['notes']))
-        with db.read() as conn:
-            planned = db.sprint_burnup(conn, self.other, now=self.NOW)
-        self.assertEqual(planned['points'], [])
-        self.assertTrue(planned['notes'])
 
     def test_closed_sprint_stops_at_its_close_and_window_end(self):
         with db.write() as conn:
@@ -2020,20 +2046,30 @@ class ProjectSummaryTests(Base):
         self.assertEqual((top[-1]['title'], top[-1]['id'], top[-1]['minutes'], top[-1]['cards']), ('Other', None, 4, 4))
         self.assertEqual(sum(t['minutes'] for t in top), self.summary()['total_minutes'])
 
-    def test_hiding_non_working_time_folds_weekend_work_into_the_next_working_day(self):
-        self.card('Sat', rows=[('todo', '2026-11-06 08:00', 'api'), ('doing', '2026-11-07 10:00', 'api'), ('todo', '2026-11-07 11:00', 'api')])
-        shown = self.summary(hide_non_working='false')
-        self.assertEqual(len(shown['buckets']), 8)
-        self.assertEqual(dict((b['start'], b['minutes']) for b in shown['buckets'])['2026-11-07'], 60)
-        hidden = self.summary(hide_non_working='true')
-        got = dict((b['start'], b['minutes']) for b in hidden['buckets'])
-        self.assertEqual(list(got), ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-09'])
-        self.assertEqual(got['2026-11-09'], 60 + 60)           # Monday's own hour plus Saturday's
-        self.assertEqual((hidden['hide_non_working'], hidden['hidden_days']), (True, 2))
-        self.assertEqual(sum(got.values()), hidden['total_minutes'])
-        week = self.summary(bucket='week', hide_non_working='true')      # weeks and months are never thinned
-        self.assertEqual((week['hide_non_working'], week['hidden_days']), (False, 0))
-        self.assertIn('true', self.c.get('/api/project-summary?project=Alpha&hide_non_working=true').get_data(as_text=True))
+    def test_hiding_empty_buckets_keeps_every_minute(self):
+        shown = self.summary()
+        self.assertEqual((len(shown['buckets']), shown['hide_empty'], shown['hidden_buckets']), (8, False, 0))
+        hidden = self.summary(hide_empty=True)
+        got = [(b['start'], b['minutes']) for b in hidden['buckets']]
+        self.assertEqual(got, [('2026-11-02', 180), ('2026-11-03', 120), ('2026-11-04', 120), ('2026-11-09', 60)])   # 11-05..11-08 are empty
+        self.assertEqual((hidden['hide_empty'], hidden['hidden_buckets']), (True, 4))
+        self.assertEqual(sum(m for _, m in got), hidden['total_minutes'])        # nothing is moved or dropped
+        by = {s['title']: s['minutes'] for s in hidden['series']}
+        self.assertEqual((by['A'], by['B']), ([180, 120, 120, 0], [0, 0, 0, 60]))   # the stacks drop the same buckets
+
+    def test_empty_weeks_and_months_are_hidden_too(self):
+        self.card('Old', rows=[('todo', '2026-10-01 08:00', 'api'), ('doing', '2026-10-12 09:00', 'api'), ('todo', '2026-10-12 10:00', 'api')])
+        weeks = self.summary(bucket='week')
+        self.assertEqual([b['start'] for b in weeks['buckets']], ['2026-10-12', '2026-10-19', '2026-10-26', '2026-11-02', '2026-11-09'])
+        weeks = self.summary(bucket='week', hide_empty=True)
+        self.assertEqual([(b['start'], b['minutes']) for b in weeks['buckets']], [('2026-10-12', 60), ('2026-11-02', 420), ('2026-11-09', 60)])
+        self.assertEqual(weeks['hidden_buckets'], 2)
+        months = self.summary(bucket='month', hide_empty=True)
+        self.assertEqual([(b['label'], b['minutes']) for b in months['buckets']], [('2026-10', 60), ('2026-11', 480)])
+        self.assertEqual(months['hidden_buckets'], 0)
+        out = self.get('/api/project-summary?project=Alpha&bucket=week&hide_empty=true')
+        self.assertEqual((out['hide_empty'], out['hidden_buckets']), (True, 2))
+        self.assertNotIn('hide_non_working', out)               # the working-hours setting plays no part
 
     def test_series_stack_each_card_into_the_bar_height(self):
         out = self.summary()
@@ -2045,17 +2081,60 @@ class ProjectSummaryTests(Base):
         week = {s['title']: s['minutes'] for s in self.summary(bucket='week')['series']}
         self.assertEqual((week['A'], week['B']), ([420, 0], [0, 60]))
 
-    def test_series_beyond_the_top_25_are_one_other_series_and_survive_hiding(self):
+    def test_series_beyond_the_top_25_are_one_other_series_and_survive_hiding_empty_days(self):
         for i in range(27):
             self.card(f'X{i:02d}', rows=[('todo', '2026-11-07 08:00', 'api'), ('doing', '2026-11-07 09:00', 'api'), ('todo', '2026-11-07 09:01', 'api')])
-        out = self.summary(hide_non_working='true')           # the Saturday time lands on Monday 11-09
+        out = self.summary(hide_empty=True)
+        self.assertEqual([b['start'] for b in out['buckets']], ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-07', '2026-11-09'])
         self.assertEqual(len(out['series']), 26)
         other = out['series'][-1]
         self.assertEqual((other['title'], other['id']), ('Other', None))
-        self.assertEqual(other['minutes'][-1], 4)             # 29 cards in all minus 25 shown
+        self.assertEqual(other['minutes'], [0, 0, 0, 4, 0])   # 29 cards in all minus 25 shown, worked on 11-07
         for i, b in enumerate(out['buckets']):
             self.assertAlmostEqual(sum(s['minutes'][i] for s in out['series']), b['minutes'], delta=3)   # rounding only
         self.assertEqual(sum(sum(s['minutes']) for s in out['series']), out['total_minutes'])
+
+    def sprints_with_work(self):
+        """Two closed sprints: C1 (10-26..10-30) holds a new Alpha card G (doing 10-27 09:00-11:00, 120 min); C2
+        (11-02..11-06) holds A (420 min). B (11-09) and the Beta card are in no sprint."""
+        with db.write() as conn:
+            for sid, name, start, end, closed in (('c1', 'Early', '2026-10-26', '2026-10-30', '2026-10-31T00:00:00Z'),
+                                                  ('c2', 'Later', '2026-11-02', '2026-11-06', '2026-11-07T00:00:00Z')):
+                conn.execute("INSERT INTO sprints (id, name, start_date, end_date, state, started_at, closed_at) VALUES (?,?,?,?,'closed',?,?)",
+                             (sid, name, start, end, start + 'T00:00:00Z', closed))
+        self.g = self.card('G', rows=[('todo', '2026-10-26 08:00', 'api'), ('doing', '2026-10-27 09:00', 'api'), ('todo', '2026-10-27 11:00', 'api')])
+        with db.write() as conn:
+            for cid, sid, at in ((self.g, 'c1', '2026-10-26T08:00:00Z'), (self.a, 'c2', '2026-11-01T08:00:00Z')):
+                conn.execute('INSERT INTO card_sprint_history (card_id, from_sprint, to_sprint, at, source) VALUES (?,?,?,?,?)', (cid, None, sid, at, 'api'))
+                conn.execute('UPDATE cards SET sprint_id = ? WHERE id = ?', (sid, cid))
+
+    def test_cards_carry_their_sprint_and_the_sprints_come_in_the_order_they_are_worked(self):
+        self.sprints_with_work()
+        out = self.summary()
+        cards = {c['title']: c for c in out['cards']}
+        self.assertEqual((cards['A']['sprint'], cards['A']['sprint_id']), ('Later', 'c2'))
+        self.assertEqual((cards['G']['sprint'], cards['G']['sprint_id']), ('Early', 'c1'))
+        self.assertIsNone(cards['B']['sprint_id'])
+        self.assertEqual([(s['id'], s['name'], s['state']) for s in out['sprints']], [('c2', 'Later', 'closed'), ('c1', 'Early', 'closed')])   # closed: newest first
+
+    def test_all_sprints_time_by_project_is_the_sum_of_the_sprints(self):
+        self.sprints_with_work()
+        with db.read() as conn:
+            per = {s: {r['project']: r['minutes'] for r in db.sprint_burnup(conn, s, now=self.NOW)['by_project']} for s in ('c1', 'c2')}
+            allsp = db.time_by_project_all_sprints(conn, now=self.NOW)
+        self.assertEqual(per, {'c1': {'Alpha': 120}, 'c2': {'Alpha': 420}})
+        self.assertEqual(allsp['sprints'], 2)
+        self.assertEqual([(r['project'], r['minutes'], r['color']) for r in allsp['by_project']], [('Alpha', 540, '#112233')])   # B and Beta were in no sprint
+        self.assertEqual(self.get('/api/sprints/time-by-project')['by_project'][0]['minutes'], 540)
+
+    def test_a_card_moved_between_sprints_is_not_counted_twice(self):
+        self.sprints_with_work()
+        with db.write() as conn:       # G moves from C1 to C2 on 10-28: its 10-27 work stays in C1, nothing is added in C2
+            conn.execute('INSERT INTO card_sprint_history (card_id, from_sprint, to_sprint, at, source) VALUES (?,?,?,?,?)',
+                         (self.g, 'c1', 'c2', '2026-10-28T08:00:00Z', 'api'))
+            conn.execute("UPDATE cards SET sprint_id = 'c2' WHERE id = ?", (self.g,))
+        with db.read() as conn:
+            self.assertEqual(db.time_by_project_all_sprints(conn, now=self.NOW)['by_project'][0]['minutes'], 540)
 
     def test_a_project_without_work_has_no_buckets(self):
         out = self.summary(project='Nothing here')
@@ -2072,6 +2151,8 @@ class ProjectSummaryTests(Base):
         self.assertIn(b'id="buProjSel"', html)
         self.assertIn(b'data-bucket="week"', html)
         self.assertIn(b'id="buPie"', html)                          # the sprint's time-by-project donut lives here too
+        self.assertIn(b'id="psAll"', html)                          # "Show data from all sprints"
+        self.assertIn(b'Show data from all sprints', html)
         burnup = self.c.get('/burnup').data
         self.assertNotIn(b'buProjSel', burnup)
         self.assertNotIn(b'id="buPie"', burnup)
@@ -2083,6 +2164,12 @@ class ProjectSummaryTests(Base):
         self.assertIn('onClick: (_e, els) => { if (els.length) pickProject(', js)        # donut slices select the project
         self.assertIn('onClick: (_e, item) => pickProject(', js)                         # so do legend items
         self.assertIn("a.href = `/card/${encodeURIComponent(c.id)}`", js)                 # each card title links to its page
+        self.assertIn("label: 'Status'", js)                                              # was "Column"
+        self.assertIn("label: 'Work hours'", js)                                          # right of Work minutes
+        self.assertLess(js.index("label: 'Work minutes'"), js.index("label: 'Work hours'"))
+        self.assertIn("function renderProjTable()", js)
+        self.assertIn("'bu-group-btn'", js)                                               # the card table folds by sprint
+        self.assertIn("$('psSprint').disabled = all", js)                                 # all sprints disables the dropdown
         self.assertIn("stacked: true", js)                                                # bars stack the cards
         self.assertIn("localStorage.setItem(DONUT_KEY", js)                               # the hide-donut choice is kept
         self.assertIn(b'id="buProjDonutBtn"', html)

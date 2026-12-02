@@ -1066,7 +1066,7 @@ def _overlap_minutes(segments, lo, hi):
     return total
 
 
-def project_summary(conn, project, bucket='day', now=None, hide_non_working=None):
+def project_summary(conn, project, bucket='day', now=None, hide_empty=False):
     """Time spent on every card of `project`, for the burn-up page's project summary.
 
     Minutes are the same measure as a card's work_minutes (time in columns marked counts_as_work, from the
@@ -1074,14 +1074,14 @@ def project_summary(conn, project, bucket='day', now=None, hide_non_working=None
     `buckets` has one row per local day, ISO week (starting Monday) or month, {start, label, minutes}, with no
     gaps from the earliest to the latest day any work was done; `first`/`last` are those local days (None when
     there is no work). `cards` is every card of the project with `minutes` (None when its time is unknown, never
-    0), its column, sprint and completed date; `series` stacks the bars: one row per card of `top` (same order) plus
+    0), its column, sprint (`sprint` name, `sprint_id`) and completed date; `sprints` lists the sprints those cards
+    are in, active first, then planned, then closed newest first, so the page can group the table; `series` stacks the bars: one row per card of `top` (same order) plus
     "Other", each with `minutes` aligned to `buckets`, so the series add up to the bar heights (give or take
     rounding); `top` is the donut: the 25 cards with most minutes plus one
     "Other" row for the rest. `total_minutes` is the sum of the known card minutes, equal to the sum of the buckets.
 
-    hide_non_working (default: the saved setting) applies to daily buckets only: days that are off in the working
-    week or listed as holidays get no bar, and the time tracked on them is added to the next working day's bar (or,
-    after the last working day, to that day's), so the bars still add up to total_minutes. `hidden_days` counts them.
+    hide_empty (default False) leaves the days, weeks or months with no work off the axis; every minute stays in the
+    bar it was worked in, so the bars still add up to total_minutes. `hidden_buckets` counts the ones left off.
     """
     if bucket not in ('day', 'week', 'month'):
         raise SprintError("bucket must be 'day', 'week' or 'month'")
@@ -1098,7 +1098,7 @@ def project_summary(conn, project, bucket='day', now=None, hide_non_working=None
         stays = _stays(hist, now)
         completed = (dates.get(r['id']) or (None, None, None))[1]
         card = {'id': r['id'], 'title': r['title'], 'column': col_titles.get(r['column_id'], r['column_id']),
-                'sprint': sprint_names.get(r['sprint_id']), 'completed_at': completed, 'minutes': None}
+                'sprint': sprint_names.get(r['sprint_id']), 'sprint_id': r['sprint_id'], 'completed_at': completed, 'minutes': None}
         cards.append(card)
         if stays is None:
             continue
@@ -1132,13 +1132,6 @@ def project_summary(conn, project, bucket='day', now=None, hide_non_working=None
             return (k.replace(day=28) + timedelta(days=4)).replace(day=1)
         return k + timedelta(days=7 if bucket == 'week' else 1)
 
-    calendar = get_calendar(conn)
-    hide = (calendar['hide_non_working'] if hide_non_working is None else is_true(hide_non_working)) and bucket == 'day'
-    holidays = {r['date'] for r in conn.execute('SELECT date FROM holidays')}
-
-    def is_working(d):
-        return calendar['week'][d.weekday()]['on'] and d.isoformat() not in holidays
-
     worked = [c for c in cards if c['minutes']]
     shown = [c['id'] for c in worked[:25]]                 # the same cards as the donut; the rest are one "Other" series
     sums, card_sums = {}, {}                              # bucket start -> minutes, and card id -> bucket start -> minutes
@@ -1151,26 +1144,16 @@ def project_summary(conn, project, bucket='day', now=None, hide_non_working=None
     first = last = None
     if per_day:
         first, last = min(per_day), max(per_day)
-        if hide and not any(is_working(first + timedelta(days=i)) for i in range((last - first).days + 1)):
-            hide = False       # nothing would be left to show
-        k, carry, carry_cards = key(first), 0.0, {}
+        k = key(first)
         while k <= last:
-            if hide and not is_working(k):
-                hidden += 1
-                carry += sums.get(k, 0.0)
-                for cid in card_sums:
-                    carry_cards[cid] = carry_cards.get(cid, 0.0) + card_sums[cid].get(k, 0.0)
+            if hide_empty and not sums.get(k):
+                hidden += 1       # no work in this day/week/month: leave it off the axis
             else:
                 buckets.append({'start': k.isoformat(), 'label': k.strftime('%Y-%m') if bucket == 'month' else k.isoformat(),
-                                'minutes': sums.get(k, 0.0) + carry})
+                                'minutes': sums.get(k, 0.0)})
                 for cid in card_sums:
-                    series_raw[cid].append(card_sums[cid].get(k, 0.0) + carry_cards.get(cid, 0.0))
-                carry, carry_cards = 0.0, {}
+                    series_raw[cid].append(card_sums[cid].get(k, 0.0))
             k = following(k)
-        if carry:
-            buckets[-1]['minutes'] += carry
-            for cid in card_sums:
-                series_raw[cid][-1] += carry_cards.get(cid, 0.0)
         for b in buckets:
             b['minutes'] = round(b['minutes'])
     titles = {c['id']: c['title'] for c in cards}
@@ -1183,10 +1166,32 @@ def project_summary(conn, project, bucket='day', now=None, hide_non_working=None
     if rest:
         top.append({'id': None, 'title': 'Other', 'minutes': rest, 'cards': len(worked) - 25})
     color = conn.execute('SELECT color FROM projects WHERE name = ?', (project,)).fetchone()
-    return {'project': project, 'color': color['color'] if color else None, 'bucket': bucket, 'tz': getattr(zone, 'key', 'UTC'),
+    used = {c['sprint_id'] for c in cards}
+    sprints = [{'id': s['id'], 'name': s['name'], 'state': s['state'], 'end_date': s['end_date']}
+               for s in list_sprints(conn, include_closed=True) if s['id'] in used]     # in the order they are worked
+    return {'project': project, 'sprints': sprints, 'color': color['color'] if color else None, 'bucket': bucket, 'tz': getattr(zone, 'key', 'UTC'),
             'as_of': _iso(now), 'first': first.isoformat() if first else None, 'last': last.isoformat() if last else None,
-            'hide_non_working': hide, 'hidden_days': hidden,
+            'hide_empty': hide_empty, 'hidden_buckets': hidden,
             'total_minutes': sum(c['minutes'] or 0 for c in cards), 'buckets': buckets, 'series': series, 'top': top, 'cards': cards}
+
+
+def time_by_project_all_sprints(conn, now=None):
+    """Minutes by project over every sprint that has started: the sum of each sprint's `by_project` from
+    sprint_burnup, so the measure is the same as for one sprint (time in working columns while the card was in
+    that sprint and inside its dates). A card carried over counts in each sprint only for the time it was there, so
+    nothing is counted twice unless two sprints' dates overlap. Returns {'sprints': how many were summed,
+    'by_project': [{project, color, minutes}, biggest first], 'as_of'}."""
+    now = now or datetime.now(timezone.utc)
+    per, colors, n = {}, {}, 0
+    for r in conn.execute("SELECT id FROM sprints WHERE start_date IS NOT NULL AND start_date != ''").fetchall():
+        part = sprint_burnup(conn, r['id'], now=now)
+        n += 1
+        for row in part['by_project']:
+            per[row['project']] = per.get(row['project'], 0) + row['minutes']
+            colors.setdefault(row['project'], row['color'])
+    rows = sorted(({'project': k, 'color': colors[k], 'minutes': v} for k, v in per.items()),
+                  key=lambda r: (-r['minutes'], (r['project'] or '').lower()))
+    return {'sprints': n, 'by_project': rows, 'as_of': _iso(now)}
 
 
 def sprint_burnup(conn, sprint_id, now=None, step='day', hide_non_working=None):
@@ -1423,15 +1428,24 @@ def resolve_sprint(conn, ref):
 
 
 def create_sprint(conn, end_date, name=None, goal='', start_date=None):
-    """A new planned sprint ending at the end of end_date (yyyy-mm-dd)."""
+    """A new planned sprint ending at the end of end_date (yyyy-mm-dd). Every sprint has a start date, never
+    after its end date. Without one it is today, or, while a sprint is active, the date that sprint ends (the
+    new sprint follows it; completing a sprint makes the next one the same way)."""
     end = _check_date(end_date, 'end_date')
     if start_date:
         if _check_date(start_date, 'start_date') > end:
             raise SprintError('start_date is after end_date')
+    else:
+        current = active_sprint(conn)
+        start_date = conn.execute('SELECT end_date FROM sprints WHERE id = ?', (current,)).fetchone()['end_date'] if current else today()
+        if _check_date(start_date, 'start_date') > end:
+            raise SprintError(f"start_date defaults to {start_date}"
+                              f"{' (the date the active sprint ends)' if current else ''}, which is after end_date {end_date}; "
+                              'give a start_date or a later end_date')
     name = (name or '').strip() or 'Sprint ' + end.strftime('%m/%d')
     sid = str(uuid.uuid4())
     conn.execute('INSERT INTO sprints (id, name, goal, start_date, end_date, state) VALUES (?,?,?,?,?,?)',
-                 (sid, name, goal or '', start_date or None, end_date, 'planned'))
+                 (sid, name, goal or '', start_date, end_date, 'planned'))
     return sid
 
 
@@ -1451,13 +1465,13 @@ def update_sprint(conn, sprint_id, **fields):
             _check_date(new[key], key)
     start = new.get('start_date', row['start_date'])
     end = new.get('end_date', row['end_date'])
-    if row['state'] == 'active' and not start:
-        raise SprintError('an active sprint needs a start date')
+    if 'start_date' in new and not new['start_date']:
+        raise SprintError('a sprint needs a start date; it cannot be cleared')
     if start and start > end:
         raise SprintError('start_date is after end_date')
     for key in ('name', 'goal', 'start_date', 'end_date'):
         if key in new:
-            conn.execute(f'UPDATE sprints SET {key} = ? WHERE id = ?', (new[key] or None if key == 'start_date' else new[key], sprint_id))
+            conn.execute(f'UPDATE sprints SET {key} = ? WHERE id = ?', (new[key], sprint_id))
 
 
 def start_sprint(conn, sprint_id, start_date=None):
@@ -1506,7 +1520,8 @@ def complete_sprint(conn, sprint_id, unfinished='carry_over', next_sprint=None, 
 
     Unfinished cards (not in a done column) are handled by `unfinished`:
       carry_over  move them to the next sprint (next_sprint id, or a new one made from
-                  next_end_date / next_name; default end = this sprint's end + 7 days), keeping their column
+                  next_end_date / next_start_date / next_name; default end = this sprint's end + 7 days, default
+                  start = this sprint's end date), keeping their column
       backlog     take them out of any sprint
       leave       keep them tagged to the closed sprint
     Done cards stay tagged to the closed sprint (the board then hides them from the Done column).

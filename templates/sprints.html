@@ -30,7 +30,7 @@
     <dialog id="sprintDialog" class="sp-dialog">
       <form method="dialog" id="sprintForm">
         <h2 id="sprintDialogTitle">New sprint</h2>
-        <label>Starts on <small>(optional; defaults to the day you start it)</small>
+        <label>Starts on <small>(optional; defaults to today, or the day the active sprint ends)</small>
           <input type="date" id="spBegin">
         </label>
         <label>Ends on (the sprint ends at the end of this day)
@@ -84,7 +84,7 @@
           <div id="carryOptions" class="sp-indent">
             <label class="sp-radio"><input type="radio" name="carryTo" value="new" checked> New sprint ending
               <input type="date" id="cpEnd">
-              starting <input type="date" id="cpBegin" title="Optional. Defaults to the day it is started."></label>
+              starting <input type="date" id="cpBegin" title="Optional. Defaults to the day the sprint you are completing ends."></label>
             <label class="sp-radio"><input type="radio" name="carryTo" value="existing"> Existing planned sprint
               <select id="cpExisting"></select></label>
             <label class="sp-radio"><input type="checkbox" id="cpStart"> Start it right away</label>

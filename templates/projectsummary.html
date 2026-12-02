@@ -28,13 +28,14 @@
         <div class="ps-sprint">
           <label for="psSprint" class="bu-picker-label">Sprint</label>
           <select id="psSprint" class="bu-select bu-select-sm" aria-label="Sprint"></select>
+          <label class="ps-all"><input type="checkbox" id="psAll"> Show data from all sprints</label>
           <span id="buSub" class="bu-sub"></span>
         </div>
         <p id="buPieEmpty" class="bu-sub" hidden>No time was spent in this sprint yet.</p>
         <div id="buPieWrap" class="bu-pie-wrap" hidden>
           <canvas id="buPie" role="img" aria-label="Minutes spent in the sprint, by project"></canvas>
         </div>
-        <p class="bu-desc">Same measure as the burn-up: minutes the sprint's cards spent in working columns. Cards worked in parallel each count.</p>
+        <p id="psPieNote" class="bu-desc"></p>
       </section>
     <section class="bu-card bu-project" id="buProject">
       <div class="bu-project-head">
@@ -47,7 +48,7 @@
           <button type="button" class="bu-btn" data-bucket="month" aria-pressed="false">Month</button>
         </div>
         <button type="button" id="buProjDonutBtn" class="bu-btn" aria-pressed="false" hidden>Hide card donut</button>
-        <button type="button" id="buProjHide" class="bu-btn" aria-pressed="false" hidden>Hide non-working time</button>
+        <button type="button" id="buProjHide" class="bu-btn" aria-pressed="false" hidden>Hide empty days</button>
       </div>
       <p id="buProjEmpty" class="bu-sub">Pick a project to see where its time went.</p>
       <div id="buProjBody" hidden>

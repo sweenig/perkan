@@ -391,6 +391,7 @@ function openSprintDialog(sprint) {
   $('sprintDialogTitle').textContent = sprint ? `Edit ${sprint.name}` : 'New sprint';
   $('spSave').textContent = sprint ? 'Save' : 'Create';
   $('spBegin').value = sprint && sprint.start_date ? sprint.start_date : '';
+  $('spBegin').required = !!sprint;          // an existing sprint keeps a start date
   $('spEnd').value = sprint ? sprint.end_date : addDays(state.today, 6);   // a 7-day sprint counting today
   $('spName').value = sprint ? sprint.name : '';
   $('spGoal').value = sprint ? sprint.goal : '';
