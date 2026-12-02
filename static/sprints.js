@@ -1,7 +1,7 @@
 // Sprint planning page: active sprint on top, planned sprints below it, then the backlog
 // (and closed sprints on request). Cards can be dragged between sections and reordered.
 
-const state = { sprints: [], cards: [], columns: {}, projects: [], today: '', showClosed: false, showDone: true, showMeetings: true, showRegular: true, dragId: null, project: null };
+const state = { sprints: [], cards: [], columns: {}, projects: [], today: '', showClosed: false, showDone: true, showMeetings: true, showRegular: true, dragId: null, project: readProjectParam() };   // ?project=<name>, see app.js
 const $ = (id) => document.getElementById(id);
 
 async function api(method, url, body) {
@@ -16,19 +16,62 @@ async function api(method, url, body) {
   return data;
 }
 
-async function load() {
+async function fetchAll() {
   const [sp, cols, cards, projects] = await Promise.all([
     api('GET', '/api/sprints?include_closed=true'),
     api('GET', '/api/columns?include_hidden=true'),
     api('GET', '/api/cards?include_hidden=true&include_closed=true'),
     api('GET', '/api/projects'),
   ]);
-  state.projects = projects.projects;
-  state.sprints = sp.sprints;
-  state.today = sp.today;
-  state.columns = Object.fromEntries(cols.columns.map((c) => [c.id, c]));
-  state.cards = cards.cards;
+  return { sp, cols, cards, projects };
+}
+
+let lastSnapshot = '';
+
+function applyData(d) {
+  lastSnapshot = JSON.stringify(d);
+  state.projects = d.projects.projects;
+  state.sprints = d.sp.sprints;
+  state.today = d.sp.today;
+  state.columns = Object.fromEntries(d.cols.columns.map((c) => [c.id, c]));
+  state.cards = d.cards.cards;
+}
+
+async function load() {
+  applyData(await fetchAll());
   renderSprints();
+}
+
+// Auto refresh, like the board's (app.js): every 15 s re-fetch and repaint only if something changed elsewhere
+// (MCP tools, another tab). Skips while the tab is hidden, a card is being dragged, any dialog or modal is open
+// or a field has focus, and keeps the scroll position.
+const AUTO_REFRESH_INTERVAL_MS = 15000;
+let autoRefreshInFlight = false;
+
+function autoRefreshBusy() {
+  if (document.visibilityState !== 'visible') return true;
+  if (state.dragId) return true;
+  if (document.querySelector('dialog[open], .modal:not(.hidden), .split-modal:not(.hidden), .project-picker-dropdown:not(.hidden)')) return true;
+  const ae = document.activeElement;
+  return !!(ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName));
+}
+
+async function autoRefresh() {
+  if (autoRefreshInFlight || autoRefreshBusy()) return;
+  autoRefreshInFlight = true;
+  try {
+    const next = await fetchAll();
+    // state may have changed while the fetch was in flight
+    if (autoRefreshBusy() || JSON.stringify(next) === lastSnapshot) return;
+    const [x, y] = [window.scrollX, window.scrollY];
+    applyData(next);
+    renderSprints();
+    window.scrollTo(x, y);
+  } catch (err) {
+    console.warn('Auto refresh failed', err);
+  } finally {
+    autoRefreshInFlight = false;
+  }
 }
 
 // ---------------------------------------------------------------- helpers
@@ -127,7 +170,7 @@ function renderSprintFilters() {
     const name = (c.project || '').trim();
     if (name) counts.set(name, (counts.get(name) || 0) + 1);
   });
-  if (state.project && !counts.has(state.project)) state.project = null;
+  if (state.project && !counts.has(state.project)) { state.project = null; writeProjectParam(null); }
   box.replaceChildren();
   if (!counts.size) {
     box.appendChild(el('div', 'project-filters-empty', 'Tag tasks with a project to enable filtering.'));
@@ -144,7 +187,7 @@ function renderSprintFilters() {
     const dot = el('span', 'project-filter-pill-dot');
     dot.style.backgroundColor = readableOnDark(safeColor(colors[name]), 3);
     b.append(dot, el('span', 'project-filter-pill-label', `${name} (${counts.get(name)})`));
-    b.addEventListener('click', () => { state.project = state.project === name ? null : name; renderSprints(); });
+    b.addEventListener('click', () => { state.project = state.project === name ? null : name; writeProjectParam(state.project); renderSprints(); });
     box.appendChild(b);
   });
 }
@@ -506,3 +549,7 @@ $('completeForm').addEventListener('submit', async (e) => {
 });
 
 load().catch((err) => { $('sprintsMain').textContent = err.message; });
+setInterval(autoRefresh, AUTO_REFRESH_INTERVAL_MS);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') autoRefresh();
+});

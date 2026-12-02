@@ -2373,6 +2373,74 @@ class CardTagTests(Base):
         self.assertEqual(json.loads(out[0]), [['old card', []]])                  # card kept, no tags
         self.assertEqual(out[1], str(db.SCHEMA_VERSION))
 
+    def test_migration_backs_up_the_database_first_and_only_then(self):
+        import glob
+        import sqlite3
+        import subprocess
+        d = tempfile.mkdtemp(prefix='perkan-backup-')
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        prefix = "import os; os.environ['PERKAN_DATA_DIR']=%r; import sys; sys.path.insert(0,%r); import app, db, json\n" % (d, root)
+        run = lambda code: subprocess.run([sys.executable, '-c', prefix + code], capture_output=True, text=True, check=True)
+        run("app.app.test_client().post('/api/card', json={'title': 'kept'})")        # a current-version database
+        self.assertEqual(glob.glob(os.path.join(d, 'perkan.db.before-*')), [])         # no migration, no backup
+        run("app.app.test_client().get('/api/cards')")                                  # a second start: still none
+        self.assertEqual(glob.glob(os.path.join(d, 'perkan.db.before-*')), [])
+        conn = sqlite3.connect(os.path.join(d, 'perkan.db'))
+        conn.execute('DROP TABLE card_tags')                                           # make it a v17 database
+        conn.execute('PRAGMA user_version = 17')
+        conn.commit()
+        conn.close()
+        run("app.app.test_client().get('/api/cards')")                                  # this start migrates
+        backups = glob.glob(os.path.join(d, 'perkan.db.before-v17-*'))
+        self.assertEqual(len(backups), 1)
+        old = sqlite3.connect(backups[0])                                               # the copy is the pre-migration file
+        self.assertEqual(old.execute('PRAGMA user_version').fetchone()[0], 17)
+        self.assertEqual(old.execute("SELECT COUNT(*) FROM cards WHERE title = 'kept'").fetchone()[0], 1)
+        self.assertEqual(old.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'card_tags'").fetchone()[0], 0)
+        old.close()
+        migrated = sqlite3.connect(os.path.join(d, 'perkan.db'))
+        self.assertEqual(migrated.execute('PRAGMA user_version').fetchone()[0], db.SCHEMA_VERSION)
+        migrated.close()
+        run("app.app.test_client().get('/api/cards')")                                  # and not again afterwards
+        self.assertEqual(len(glob.glob(os.path.join(d, 'perkan.db.before-*'))), 1)
+
+    def test_sprints_page_refreshes_itself_and_leaves_open_dialogs_alone(self):
+        js = self.c.get('/static/sprints.js').data.decode()
+        self.assertIn('setInterval(autoRefresh, AUTO_REFRESH_INTERVAL_MS)', js)
+        self.assertIn('AUTO_REFRESH_INTERVAL_MS = 15000', js)                      # the board's interval
+        self.assertIn("document.visibilityState !== 'visible'", js)               # hidden tab: skip
+        self.assertIn("document.addEventListener('visibilitychange'", js)         # catch up when it shows again
+        self.assertIn('if (state.dragId) return true', js)                        # mid-drag: skip
+        self.assertIn('dialog[open]', js)                                          # sprint, card, complete dialogs
+        self.assertIn('.modal:not(.hidden)', js)                                   # the shared card edit modal
+        self.assertIn("['INPUT', 'TEXTAREA', 'SELECT']", js)                      # a focused field: skip
+        self.assertIn('JSON.stringify(next) === lastSnapshot', js)                 # repaint only on a change
+        self.assertIn('window.scrollTo(x, y)', js)                                 # keeps the scroll position
+        app_js = self.c.get('/static/app.js').data.decode()
+        self.assertIn('.modal:not(.hidden), .split-modal:not(.hidden)', app_js)   # the board's rule this mirrors
+
+    def test_project_filter_lives_in_the_url_on_board_list_and_sprints(self):
+        app_js = self.c.get('/static/app.js').data.decode()
+        self.assertIn("new URLSearchParams(location.search).get('project')", app_js)   # read on load
+        self.assertIn("params.set('project', name)", app_js)                            # written on pick
+        self.assertIn("params.delete('project')", app_js)                               # and removed on un-pick
+        self.assertIn('history.replaceState(null', app_js)                              # Back is not flooded
+        self.assertIn('location.pathname + (query', app_js)                             # other parameters are kept
+        self.assertIn('let activeProjectFilter = readProjectParam();', app_js)          # board starts from the URL
+        self.assertIn('writeProjectParam(activeProjectFilter);', app_js)                # board pick
+        self.assertIn('activeProjectFilter = null;\n    writeProjectParam(null);', app_js)  # unknown name dropped
+        list_js = self.c.get('/static/list.js').data.decode()
+        self.assertIn('let listActiveProjectFilter = readProjectParam();', list_js)
+        self.assertIn('writeProjectParam(listActiveProjectFilter);', list_js)
+        self.assertIn('listActiveProjectFilter = null;\n    writeProjectParam(null);', list_js)
+        sprints_js = self.c.get('/static/sprints.js').data.decode()
+        self.assertIn('project: readProjectParam() }', sprints_js)
+        self.assertIn('writeProjectParam(state.project); renderSprints();', sprints_js)
+        self.assertIn('state.project = null; writeProjectParam(null);', sprints_js)
+        for page in ('/', '/list', '/sprints'):                                         # each page loads app.js first
+            html = self.c.get(page).data.decode()
+            self.assertIn('/static/app.js', html, page)
+
     def test_pages_show_and_edit_tags(self):
         self.assertIn(b'tag-chip', self.c.get('/static/style.css').data)
         app_js = self.c.get('/static/app.js').data.decode()

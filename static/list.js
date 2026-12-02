@@ -2,7 +2,7 @@
 // which is the order value across all columns
 
 let listLatestBoard = null;
-let listActiveProjectFilter = null;
+let listActiveProjectFilter = readProjectParam();      // ?project=<name>, see app.js
 let listDraggedCardId = null;
 let listDraggedOriginalIndex = null;
 let listDropZonesVisible = false;
@@ -410,6 +410,7 @@ function listRenderProjectFilters(board, projectMap) {
 
   if (listActiveProjectFilter && !projectCounts.has(listActiveProjectFilter)) {
     listActiveProjectFilter = null;
+    writeProjectParam(null);
   }
 
   container.innerHTML = '';
@@ -464,6 +465,7 @@ function listRenderProjectFilters(board, projectMap) {
 
     button.addEventListener('click', () => {
       listActiveProjectFilter = listActiveProjectFilter === name ? null : name;
+      writeProjectParam(listActiveProjectFilter);
       listRender({ useLatest: true });
     });
 

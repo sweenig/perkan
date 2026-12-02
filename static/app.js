@@ -27,7 +27,18 @@ function fmtDateTime(iso){
   return new Date(iso).toLocaleString('sv-SE').slice(0, 16);
 }
 let latestBoard = null;
-let activeProjectFilter = null;
+// The project filter lives in the address bar as ?project=<name> on the board, list and sprints pages (this file
+// loads on all three), so a reload keeps it and a copied URL opens already filtered.
+function readProjectParam(){
+  return new URLSearchParams(location.search).get('project') || null;
+}
+function writeProjectParam(name){
+  const params = new URLSearchParams(location.search);
+  if(name) params.set('project', name); else params.delete('project');
+  const query = params.toString();
+  try{ history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + location.hash); }catch(e){ /* keep the filter in memory */ }
+}
+let activeProjectFilter = readProjectParam();
 let cardTruncationEnabled = localStorage.getItem('cardTruncationEnabled') !== 'false';
 // Cards the user flipped to the opposite of the global truncation mode. Kept in memory only: a reload or
 // the header Truncate button puts every card back on the global mode.
@@ -486,6 +497,7 @@ function renderProjectFilters(board, projectMap){
   const projectCounts = collectProjectCounts(board);
   if(activeProjectFilter && !projectCounts.has(activeProjectFilter)){
     activeProjectFilter = null;
+    writeProjectParam(null);
   }
   container.innerHTML = '';
   if(projectCounts.size === 0){
@@ -539,6 +551,7 @@ function renderProjectFilters(board, projectMap){
 
     button.addEventListener('click', () => {
       activeProjectFilter = activeProjectFilter === name ? null : name;
+      writeProjectParam(activeProjectFilter);
       render({useLatest: true});
     });
 

@@ -1866,6 +1866,28 @@ def _migrate_17_to_18(conn):
     logger.info('Migrated schema v17 -> v18: added card_tags')
 
 
+def _backup_before_migration(from_version):
+    """Copy the database to perkan.db.before-v<from_version>-<utc> (next to it) before a migration changes it.
+
+    Called inside the migrating write transaction, so only one worker does it and the copy is the last committed
+    state. Uses SQLite's online backup, which is safe with WAL. A failure raises: better not to start than to
+    migrate without a way back. Old backups are never pruned.
+    """
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    path = '%s.before-v%d-%s' % (DB_FILE, from_version, stamp)
+    src = sqlite3.connect(DB_FILE, timeout=30)
+    try:
+        dst = sqlite3.connect(path)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+    logger.info('Backed up %s to %s before migrating from schema v%d', DB_FILE, path, from_version)
+    return path
+
+
 def init(normalize, default_board):
     """Create or upgrade the database; on first run import kanban.json (or seed a blank board).
 
@@ -1888,6 +1910,7 @@ def init(normalize, default_board):
         if version >= SCHEMA_VERSION:
             return
         if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17):
+            _backup_before_migration(version)
             if version == 1:
                 _migrate_1_to_2(conn)
             if version <= 2:
