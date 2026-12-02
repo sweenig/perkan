@@ -85,6 +85,7 @@ function listCreateTableRow(card, index, projectMap) {
   titleCell.className = 'list-cell list-cell-title';
   titleCell.innerHTML = `
     <div class="list-cell-content">${listEscapeHtml(card.title)}</div>
+    ${tagChipsHtml(card.tags)}
   `;
   row.appendChild(titleCell);
 

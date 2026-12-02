@@ -25,7 +25,7 @@ DATA_DIR = os.environ.get('PERKAN_DATA_DIR') or os.path.join(os.path.dirname(__f
 DB_FILE = os.path.join(DATA_DIR, 'perkan.db')
 LEGACY_JSON = os.path.join(DATA_DIR, 'kanban.json')
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 ORDER_STEP = 1_000_000.0
 MIN_GAP = 1e-3   # below this, neighbouring order values are renumbered to make room
 
@@ -86,6 +86,14 @@ CREATE TABLE IF NOT EXISTS card_links (
     url     TEXT NOT NULL,
     PRIMARY KEY (card_id, idx)
 );
+CREATE TABLE IF NOT EXISTS card_tags (
+    card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    idx     INTEGER NOT NULL,
+    tag     TEXT NOT NULL,
+    PRIMARY KEY (card_id, idx),
+    UNIQUE (card_id, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_card_tags_tag ON card_tags(tag);
 CREATE TABLE IF NOT EXISTS card_history (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     card_id     TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
@@ -178,8 +186,20 @@ def _links_for(conn, card_ids):
     return links
 
 
-def card_from_row(row, links, dates=None):
-    card = {'id': row['id'], 'title': row['title'], 'description': row['description'], 'links': links}
+def _tags_for(conn, card_ids):
+    tags = {}
+    for i in range(0, len(card_ids), 500):
+        chunk = card_ids[i:i + 500]
+        marks = ','.join('?' * len(chunk))
+        for row in conn.execute(
+                f'SELECT card_id, tag FROM card_tags WHERE card_id IN ({marks}) ORDER BY card_id, idx', chunk):
+            tags.setdefault(row['card_id'], []).append(row['tag'])
+    return tags
+
+
+def card_from_row(row, links, dates=None, tags=None):
+    card = {'id': row['id'], 'title': row['title'], 'description': row['description'], 'links': links,
+            'tags': list(tags or [])}
     if row['project']:
         card['project'] = row['project']
     if row['assignee']:
@@ -225,10 +245,11 @@ def load_board(conn, include_hidden=False, include_closed=False):
             and not (r['sprint_id'] in closed and by_id[r['column_id']]['is_done'])]
     ids = [r['id'] for r in rows]
     links = _links_for(conn, ids)
+    tags = _tags_for(conn, ids)
     dates = card_dates(conn, ids)
     adds = mid_sprint_additions(conn)
     for row in rows:
-        card = card_from_row(row, links.get(row['id'], []), dates)
+        card = card_from_row(row, links.get(row['id'], []), dates, tags.get(row['id']))
         if row['id'] in adds:
             card['added_after_start'] = True
             card['added_to_sprint_at'] = adds[row['id']]
@@ -276,13 +297,14 @@ def resolve_column(conn, ref):
 
 
 def list_cards(conn, column=None, project=None, assignee=None, query=None,
-               limit=None, offset=0, include_hidden=False, sprint=None, include_closed=False, meeting=None):
+               limit=None, offset=0, include_hidden=False, sprint=None, include_closed=False, meeting=None, tag=None):
     """Cards in global `ord` order, each tagged with its column id. Returns (cards, total).
 
     Cards in hidden columns are skipped unless include_hidden is set or `column`
     names the (hidden) column explicitly. Done cards of a closed sprint are skipped unless
     include_closed is set or `sprint` is given. `sprint` is a sprint id, "active" or "backlog".
-    `meeting` True keeps only meeting cards, False only the others.
+    `meeting` True keeps only meeting cards, False only the others. `tag` keeps cards carrying that tag
+    (case-insensitive).
     """
     where, params = [], []
     if column:
@@ -293,6 +315,9 @@ def list_cards(conn, column=None, project=None, assignee=None, query=None,
     if meeting is not None:
         where.append('cards.meeting = ?')
         params.append(1 if meeting else 0)
+    if tag:
+        where.append('EXISTS (SELECT 1 FROM card_tags WHERE card_tags.card_id = cards.id AND card_tags.tag = ?)')
+        params.append(tag.strip().lower())
     if project:
         where.append('cards.project = ?')
         params.append(project)
@@ -319,8 +344,9 @@ def list_cards(conn, column=None, project=None, assignee=None, query=None,
     rows = conn.execute(sql, params + [-1 if limit is None else limit, offset or 0]).fetchall()
     ids = [r['id'] for r in rows]
     links = _links_for(conn, ids)
+    tags = _tags_for(conn, ids)
     dates = card_dates(conn, ids)
-    cards = [dict(card_from_row(r, links.get(r['id'], []), dates), column=r['col_id']) for r in rows]
+    cards = [dict(card_from_row(r, links.get(r['id'], []), dates, tags.get(r['id'])), column=r['col_id']) for r in rows]
     return _flag_additions(conn, cards), total
 
 
@@ -361,7 +387,8 @@ def get_card(conn, card_id):
     row = conn.execute('SELECT * FROM cards WHERE id = ?', (card_id,)).fetchone()
     if row is None:
         return None, None
-    card = card_from_row(row, _links_for(conn, [card_id]).get(card_id, []), card_dates(conn, [card_id]))
+    card = card_from_row(row, _links_for(conn, [card_id]).get(card_id, []), card_dates(conn, [card_id]),
+                         _tags_for(conn, [card_id]).get(card_id))
     return _flag_additions(conn, [card])[0], row['column_id']
 
 
@@ -375,6 +402,7 @@ def insert_card(conn, column_id, card):
          card.get('project'), card.get('assignee'), card['color'], float(card['order']),
          card.get('created_at'), card.get('sprint'), 1 if card.get('meeting') else 0))
     set_links(conn, card['id'], card.get('links') or [])
+    set_tags(conn, card['id'], card.get('tags') or [])
 
 
 def update_card_row(conn, card, column_id=None):
@@ -384,6 +412,14 @@ def update_card_row(conn, card, column_id=None):
         (card['title'], card.get('description', ''), card.get('project'), card.get('assignee'),
          card['color'], float(card['order']), 1 if card.get('meeting') else 0, column_id, card['id']))
     set_links(conn, card['id'], card.get('links') or [])
+    set_tags(conn, card['id'], card.get('tags') or [])
+
+
+def set_tags(conn, card_id, tags):
+    """Replace the card's tags (already cleaned: lower-case, no duplicates), keeping their order."""
+    conn.execute('DELETE FROM card_tags WHERE card_id = ?', (card_id,))
+    conn.executemany('INSERT INTO card_tags (card_id, idx, tag) VALUES (?,?,?)',
+                     [(card_id, i, t) for i, t in enumerate(tags)])
 
 
 def set_links(conn, card_id, links):
@@ -756,6 +792,7 @@ def replace_board(conn, board):
     created = {r['id']: r['created_at'] for r in conn.execute('SELECT id, created_at FROM cards')}
     conn.execute('DELETE FROM card_notes')
     conn.execute('DELETE FROM card_links')
+    conn.execute('DELETE FROM card_tags')
     conn.execute('DELETE FROM cards')
     if 'sprints' in board:      # an import without the key leaves the sprints alone
         conn.execute('DELETE FROM sprints')
@@ -1821,6 +1858,14 @@ def _migrate_16_to_17(conn):
     logger.info('Migrated schema v16 -> v17: added columns.stack_group')
 
 
+def _migrate_17_to_18(conn):
+    """v18 adds card_tags: zero or more short lower-case tags per card. Existing cards start with none."""
+    conn.execute('CREATE TABLE IF NOT EXISTS card_tags (card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, '
+                 'idx INTEGER NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (card_id, idx), UNIQUE (card_id, tag))')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_card_tags_tag ON card_tags(tag)')
+    logger.info('Migrated schema v17 -> v18: added card_tags')
+
+
 def init(normalize, default_board):
     """Create or upgrade the database; on first run import kanban.json (or seed a blank board).
 
@@ -1842,7 +1887,7 @@ def init(normalize, default_board):
         version = conn.execute('PRAGMA user_version').fetchone()[0]
         if version >= SCHEMA_VERSION:
             return
-        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
+        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17):
             if version == 1:
                 _migrate_1_to_2(conn)
             if version <= 2:
@@ -1873,7 +1918,9 @@ def init(normalize, default_board):
                 _migrate_14_to_15(conn)
             if version <= 15:
                 _migrate_15_to_16(conn)
-            _migrate_16_to_17(conn)
+            if version <= 16:
+                _migrate_16_to_17(conn)
+            _migrate_17_to_18(conn)
         else:
             if os.path.exists(LEGACY_JSON):
                 with open(LEGACY_JSON, 'r', encoding='utf-8') as f:

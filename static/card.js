@@ -193,6 +193,12 @@
     assignee.value = card.assignee || '';
     side.appendChild(field('Assignee', assignee, 'cpAssignee'));
 
+    const tags = el('input');
+    tags.type = 'text';
+    tags.placeholder = 'Comma-separated, e.g. bug, estimate-pilot';
+    tags.value = (card.tags || []).join(', ');
+    side.appendChild(field('Tags', tags, 'cpTags'));
+
     const meetingLabel = el('label', 'card-page-meeting');
     const meeting = el('input');
     meeting.type = 'checkbox';
@@ -220,6 +226,7 @@
       const body = {
         title: newTitle, description: desc.value, project: project.value.trim(),
         assignee: assignee.value.trim(), meeting: meeting.checked, links,
+        tags: tags.value.split(',').map((t) => t.trim()).filter(Boolean),
       };
       if (colSel.value !== card.column) body.column = colSel.value;
       if (sprintSel.value !== (card.sprint || 'backlog')) body.sprint = sprintSel.value;

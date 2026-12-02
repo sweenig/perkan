@@ -334,6 +334,17 @@ projectPreview.addEventListener('click', (e) => {
   }
 });
 
+// Tag chips for a card: shared by the board, the list and the sprints page (they all load app.js).
+function tagChipsHtml(tags) {
+  if (!Array.isArray(tags) || !tags.length) return '';
+  return '<div class="card-tags">' + tags.map(t => `<span class="tag-chip" title="Tag: ${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('') + '</div>';
+}
+
+// The tags box holds a comma-separated list; the server lower-cases, trims and drops repeats.
+function parseTagsInput(value) {
+  return String(value || '').split(',').map(t => t.trim()).filter(Boolean);
+}
+
 function createCardElement(card, projectMap) {
   const linkCount = Array.isArray(card.links) ? card.links.length : 0;
   const projectName = card.project || '';
@@ -349,6 +360,7 @@ function createCardElement(card, projectMap) {
   el.innerHTML = `
     <div class="card-title">${escapeHtml(card.title)}</div>
     <div class="card-desc">${escapeHtmlWithBr(card.description || '')}</div>
+    ${tagChipsHtml(card.tags)}
     <div class="card-footer">
       <div class="card-footer-left">
         ${linkCount > 0 ? `<div class="card-links" title="${linkCount} link${linkCount!==1?'s':''}">🔗 ${linkCount}</div>` : ''}
@@ -936,6 +948,8 @@ cardEditModal.innerHTML = `
       </div>
       <label>Assignee:</label>
       <input id="editCardAssignee" class="modal-input" placeholder="Assignee (optional)" />
+      <label>Tags:</label>
+      <input id="editCardTags" class="modal-input" placeholder="Tags, separated by commas (optional)" />
       <label class="meeting-check"><input type="checkbox" id="editCardMeeting" /> Came from a meeting</label>
       <label>Description:</label>
       <textarea id="editCardDesc" placeholder="Description (optional)"></textarea>
@@ -1157,6 +1171,7 @@ async function openCardEditModal(card, isNew = false){
   document.getElementById('editCardDesc').value = card.description || '';
   document.getElementById('editCardAssignee').value = card.assignee || '';
   document.getElementById('editCardMeeting').checked = !!card.meeting;
+  document.getElementById('editCardTags').value = (card.tags || []).join(', ');
   const editProjectInput = document.getElementById('editCardProject');
   populateProjectInput(editProjectInput, card.project || '');
   renderLinkRows(card.links || []);
@@ -1262,7 +1277,7 @@ document.getElementById('editCardDuplicateBtn').addEventListener('click', async 
   
   // Create new card with duplicated data
   try {
-    const res = await fetch('/api/card', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({title, description, links, project, assignee, column: columnId})});
+    const res = await fetch('/api/card', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({title, description, links, project, assignee, tags: parseTagsInput(document.getElementById('editCardTags').value), column: columnId})});
     if(!res.ok) throw new Error('Failed to create card');
     const newCard = await res.json();
     if(!newCard || !newCard.id) throw new Error('No ID returned for new card');
@@ -1283,7 +1298,7 @@ document.getElementById('editCardSaveBtn').addEventListener('click', async ()=>{
   const links = collectLinkRows();
   const project = document.getElementById('editCardProject').value;
   try {
-    const res = await fetch('/api/card/' + cardId, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({title, description, links, project, assignee, meeting: document.getElementById('editCardMeeting').checked})});
+    const res = await fetch('/api/card/' + cardId, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({title, description, links, project, assignee, tags: parseTagsInput(document.getElementById('editCardTags').value), meeting: document.getElementById('editCardMeeting').checked})});
     if(!res.ok) throw new Error('Failed to save card');
     closeCardEditModal();
     render();
