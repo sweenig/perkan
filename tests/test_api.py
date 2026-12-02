@@ -2289,6 +2289,20 @@ class CardTagTests(Base):
         self.assertEqual(self.put('t1', tags='a, B ,a')['tags'], ['a', 'b'])      # a comma-separated string works too
         self.assertEqual(len(self.put('t1', tags=['t%d' % i for i in range(30)])['tags']), 20)
 
+    def test_a_json_array_string_is_read_as_the_array(self):
+        self.assertEqual(perkan._clean_tags('["estimate-pilot"]'), ['estimate-pilot'])
+        self.assertEqual(perkan._clean_tags(' ["a", "B", "a"] '), ['a', 'b'])
+        self.assertEqual(perkan._clean_tags('a, b'), ['a', 'b'])
+        self.assertEqual(perkan._clean_tags('[broken'), ['[broken'])            # not valid JSON: plain text, one tag
+        self.assertEqual(perkan._clean_tags('[]'), [])
+        self.assertEqual(perkan._clean_tags('{"a": 1}'), ['{"a": 1}'])          # only arrays are unpacked
+        card = self.post(title='x', tags='["estimate-pilot"]')                   # through the API, as the MCP client sent it
+        self.assertEqual(card['tags'], ['estimate-pilot'])
+        self.assertEqual(self.put(card['id'], tags='["x", "y"]')['tags'], ['x', 'y'])
+
+    def test_mcp_create_card_accepts_tags_sent_as_a_string(self):
+        self.assertEqual(self.call('create_card', title='m', tags='["x"]')['tags'], ['x'])
+
     def test_update_without_tags_keeps_them_and_empty_list_clears(self):
         self.put('t1', tags=['keep'])
         self.assertEqual(self.put('t1', title='Renamed')['tags'], ['keep'])

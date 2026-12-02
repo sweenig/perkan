@@ -258,9 +258,17 @@ MAX_TAG_LENGTH = 40
 
 def _clean_tags(raw):
     """Tags as a list of short lower-case strings: trimmed, empties and repeats dropped, first-seen order.
-    A comma-separated string is accepted too (some clients send one)."""
+    A string is accepted too (some clients send arrays as text): one that parses as a JSON array is read as
+    that array, any other is a comma-separated list."""
     if isinstance(raw, str):
-        raw = raw.split(',')
+        text = raw.strip()
+        parsed = None
+        if text.startswith('['):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+        raw = parsed if isinstance(parsed, list) else text.split(',')
     cleaned = []
     if isinstance(raw, (list, tuple)):
         for item in raw:
