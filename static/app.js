@@ -555,6 +555,7 @@ async function render(options = {}){
   hideProjectPreviewImmediate();
   boardEl.innerHTML = '';
   let lastSlot = null;    // the last element placed straight on the board: a column, or a stack of columns
+  let lastGroup = 0;      // stack group of the last visible column (0 = not stacked); only equal groups share a slot
   let lastStacked = false; // whether the last visible column is stacked (so the next stacked one joins it)
   let stackEl = null;     // the stack wrapper when lastSlot already holds a stack
   for(const col of board.columns){
@@ -637,7 +638,7 @@ async function render(options = {}){
     });
     colEl.appendChild(addBtn);
 
-    if(col.stacked && lastSlot && lastStacked){
+    if(col.stacked && lastSlot && lastStacked && (col.stack_group || 1) === lastGroup){
       // stacked columns that sit next to each other share one horizontal slot (hidden columns are skipped)
       if(!stackEl){
         stackEl = document.createElement('div');
@@ -653,6 +654,7 @@ async function render(options = {}){
       stackEl = null;
     }
     lastStacked = !!col.stacked;
+    lastGroup = col.stack_group || 1;
   }
 
   refreshProjectInputs();

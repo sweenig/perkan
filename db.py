@@ -25,7 +25,7 @@ DATA_DIR = os.environ.get('PERKAN_DATA_DIR') or os.path.join(os.path.dirname(__f
 DB_FILE = os.path.join(DATA_DIR, 'perkan.db')
 LEGACY_JSON = os.path.join(DATA_DIR, 'kanban.json')
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 ORDER_STEP = 1_000_000.0
 MIN_GAP = 1e-3   # below this, neighbouring order values are renumbered to make room
 
@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS columns (
     is_done  INTEGER NOT NULL DEFAULT 0,
     is_current_done INTEGER NOT NULL DEFAULT 0,
     stacked INTEGER NOT NULL DEFAULT 0,
+    stack_group INTEGER NOT NULL DEFAULT 1,
     counts_as_work INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS projects (
@@ -214,7 +215,8 @@ def load_board(conn, include_hidden=False, include_closed=False):
         col = {'id': row['id'], 'title': row['title'], 'color': row['color'],
                'hidden': bool(row['hidden']), 'is_done': bool(row['is_done']),
                'is_current_done': bool(row['is_current_done']),
-               'stacked': bool(row['stacked']), 'counts_as_work': bool(row['counts_as_work']), 'cards': []}
+               'stacked': bool(row['stacked']), 'stack_group': row['stack_group'],
+               'counts_as_work': bool(row['counts_as_work']), 'cards': []}
         columns.append(col)
         by_id[col['id']] = col
 
@@ -243,7 +245,8 @@ def list_columns(conn, include_hidden=False):
     sql = 'SELECT * FROM columns' + ('' if include_hidden else ' WHERE hidden = 0') + ' ORDER BY position'
     return [{'id': r['id'], 'title': r['title'], 'color': r['color'], 'hidden': bool(r['hidden']),
              'is_done': bool(r['is_done']), 'is_current_done': bool(r['is_current_done']),
-             'stacked': bool(r['stacked']), 'counts_as_work': bool(r['counts_as_work'])}
+             'stacked': bool(r['stacked']), 'stack_group': r['stack_group'],
+             'counts_as_work': bool(r['counts_as_work'])}
             for r in conn.execute(sql)]
 
 
@@ -765,10 +768,11 @@ def replace_board(conn, board):
     conn.execute('DELETE FROM projects')
     for i, col in enumerate(board.get('columns', [])):
         conn.execute('INSERT INTO columns (id, title, color, hidden, position, is_done, is_current_done, '
-                     'stacked, counts_as_work) VALUES (?,?,?,?,?,?,?,?,?)',
+                     'stacked, stack_group, counts_as_work) VALUES (?,?,?,?,?,?,?,?,?,?)',
                      (col['id'], col['title'], col['color'], 1 if col.get('hidden') else 0, i,
                       1 if col.get('is_done') else 0, 1 if col.get('is_current_done') else 0,
-                      1 if col.get('stacked') else 0, 1 if col.get('counts_as_work') else 0))
+                      1 if col.get('stacked') else 0, max(1, int(col.get('stack_group') or 1)),
+                      1 if col.get('counts_as_work') else 0))
         for card in col.get('cards', []):
             if not card.get('created_at') and created.get(card['id']):
                 card = dict(card, created_at=created[card['id']])
@@ -1809,6 +1813,14 @@ def _migrate_15_to_16(conn):
     logger.info('Migrated schema v15 -> v16: added card_notes.edited_at')
 
 
+def _migrate_16_to_17(conn):
+    """v17 adds columns.stack_group: stacked columns that sit next to each other share a slot only when they
+    are in the same group. Every existing column starts in group 1, so current stacks look the same."""
+    if 'stack_group' not in {r['name'] for r in conn.execute('PRAGMA table_info(columns)')}:
+        conn.execute('ALTER TABLE columns ADD COLUMN stack_group INTEGER NOT NULL DEFAULT 1')
+    logger.info('Migrated schema v16 -> v17: added columns.stack_group')
+
+
 def init(normalize, default_board):
     """Create or upgrade the database; on first run import kanban.json (or seed a blank board).
 
@@ -1830,7 +1842,7 @@ def init(normalize, default_board):
         version = conn.execute('PRAGMA user_version').fetchone()[0]
         if version >= SCHEMA_VERSION:
             return
-        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
+        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
             if version == 1:
                 _migrate_1_to_2(conn)
             if version <= 2:
@@ -1859,7 +1871,9 @@ def init(normalize, default_board):
                 _migrate_13_to_14(conn)
             if version <= 14:
                 _migrate_14_to_15(conn)
-            _migrate_15_to_16(conn)
+            if version <= 15:
+                _migrate_15_to_16(conn)
+            _migrate_16_to_17(conn)
         else:
             if os.path.exists(LEGACY_JSON):
                 with open(LEGACY_JSON, 'r', encoding='utf-8') as f:

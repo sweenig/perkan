@@ -122,6 +122,7 @@ def _normalize_board(data):
         normalized_columns.append({'id': col_id, 'title': title, 'color': color, 'hidden': hidden,
                                    'is_done': is_done or is_current, 'is_current_done': is_current,
                                    'stacked': _truthy(col.get('stacked', False)),
+                                   'stack_group': _stack_group(col.get('stack_group')) or 1,
                                    'counts_as_work': _truthy(col.get('counts_as_work', False)),
                                    'cards': normalized_cards})
 
@@ -201,6 +202,12 @@ def _finite_or_none(value):
 
 def _truthy(value):
     return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _stack_group(value):
+    """A stack group number (1 or more), or None when absent or not a positive whole number."""
+    n = _int_or_none(value)
+    return n if n is not None and n >= 1 else None
 
 
 def _int_or_none(value):
@@ -711,16 +718,17 @@ def create_column():
     is_current_done = _truthy(data.get('is_current_done', False))
     is_done = _truthy(data.get('is_done', False)) or is_current_done
     stacked = _truthy(data.get('stacked', False))
+    stack_group = _stack_group(data.get('stack_group')) or 1
     counts_as_work = _truthy(data.get('counts_as_work', False))
     with db.write() as conn:
         ids = db.column_ids(conn)
         col_id = _slug(title)
         if col_id in ids:
             col_id = f"{col_id}-{str(uuid.uuid4())[:8]}"
-        conn.execute('INSERT INTO columns (id, title, color, hidden, position, is_done, stacked, counts_as_work) '
-                     'VALUES (?,?,?,?,?,?,?,?)',
+        conn.execute('INSERT INTO columns (id, title, color, hidden, position, is_done, stacked, stack_group, counts_as_work) '
+                     'VALUES (?,?,?,?,?,?,?,?,?)',
                      (col_id, title, color, 1 if hidden else 0, len(ids), 1 if is_done else 0, 1 if stacked else 0,
-                      1 if counts_as_work else 0))
+                      stack_group, 1 if counts_as_work else 0))
         if position is not None and position < len(ids):
             ids.insert(max(0, position), col_id)
         else:
@@ -730,7 +738,7 @@ def create_column():
             db.set_current_done(conn, col_id)
     return jsonify({'id': col_id, 'title': title, 'cards': [], 'color': color, 'hidden': hidden,
                     'is_done': is_done, 'is_current_done': is_current_done, 'stacked': stacked,
-                    'counts_as_work': counts_as_work}), 201
+                    'stack_group': stack_group, 'counts_as_work': counts_as_work}), 201
 
 
 @app.route('/api/column/<col_id>', methods=['PUT'])
@@ -743,6 +751,7 @@ def update_column(col_id):
     is_done = data.get('is_done')
     is_current_done = data.get('is_current_done')
     stacked = data.get('stacked')
+    stack_group = _stack_group(data.get('stack_group'))
     counts_as_work = data.get('counts_as_work')
     with db.write() as conn:
         ids = db.column_ids(conn)
@@ -760,6 +769,8 @@ def update_column(col_id):
         if stacked is not None:
             conn.execute('UPDATE columns SET stacked = ? WHERE id = ?',
                          (1 if _truthy(stacked) else 0, col_id))
+        if stack_group is not None:
+            conn.execute('UPDATE columns SET stack_group = ? WHERE id = ?', (stack_group, col_id))
         if is_done is not None:
             conn.execute('UPDATE columns SET is_done = ? WHERE id = ?', (1 if _truthy(is_done) else 0, col_id))
             if not _truthy(is_done):  # a column that is not a done column cannot be the current one
