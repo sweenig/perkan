@@ -1892,6 +1892,48 @@ class PageTests(Base):
         self.assertIn(b"openCardDialog('top')", js)
         self.assertIn(b"openCardDialog('bottom')", js)
 
+    def test_every_page_has_the_flyout_menu_with_views_filters_and_settings(self):
+        views = (b'href="/"', b'href="/list"', b'href="/sprints"', b'href="/burnup"', b'href="/projectsummary"')
+        items = {'/': (b'sprintOnlyBtn', b'showMeetingsBtn', b'showRegularBtn', b'truncateBtn'),
+                 '/list': (b'truncateBtn',),
+                 '/sprints': (b'showClosedBtn', b'showDoneBtn', b'showMeetingsBtn', b'showRegularBtn'),
+                 '/burnup': (), '/projectsummary': (), '/settings': ()}
+        every = (b'sprintOnlyBtn', b'showClosedBtn', b'showDoneBtn', b'showMeetingsBtn', b'showRegularBtn', b'truncateBtn')
+        for url, wanted in items.items():
+            page = self.c.get(url).data
+            head = page.split(b'</header>')[0]
+            self.assertIn(b'id="menuBtn"', head, url)
+            self.assertIn(b'/static/menu.js', head, url)
+            self.assertNotIn(b'view-switcher', head, url)
+            for v in views:
+                self.assertIn(v, head, url)
+            self.assertIn(b'id="settingsBtn"', head, url)
+            for ident in every:
+                self.assertEqual(b'id="%s"' % ident in head, ident in wanted, (url, ident))
+        self.assertEqual(self.c.get('/static/menu.js').status_code, 200)
+
+    def test_sprints_page_filters_are_toggle_buttons_including_meeting_cards(self):
+        page = self.c.get('/sprints').data
+        for ident in (b'id="showClosedBtn"', b'id="showDoneBtn"', b'id="showMeetingsBtn"', b'id="showRegularBtn"'):
+            self.assertIn(ident, page)
+        for gone in (b'id="showClosed"', b'id="hideDone"', b'type="checkbox"'):
+            self.assertNotIn(gone, page.split(b'</header>')[0])
+        js = self.c.get('/static/sprints.js').data
+        self.assertIn(b'matchesType', js)
+
+    def test_sprints_header_is_sticky(self):
+        css = self.c.get('/static/sprints.css').data
+        self.assertIn(b'body.sprints-page>header{position:sticky;top:0', css)
+        self.assertIn(b'body.sprints-page{height:auto}', css)
+
+    def test_new_sprint_button_sits_on_the_page_above_the_backlog_and_closed_sprints_come_first(self):
+        page = self.c.get('/sprints').data
+        self.assertNotIn(b'id="newSprintBtn"', page.split(b'</header>')[0])
+        js = self.c.get('/static/sprints.js').data.decode()
+        body = js[js.index('function renderSprints'):]
+        self.assertLess(body.index('closed.forEach'), body.index('sectionFor(active'))
+        self.assertLess(body.index('New sprint'), body.index('backlogSection()'))
+
 
 class CardPageTests(Base):
     def test_card_page_found_and_not_found(self):

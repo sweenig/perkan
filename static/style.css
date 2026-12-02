@@ -47,7 +47,6 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 .card:hover .card-open{opacity:1}
 .card .card-toggle{border:0;background:transparent;color:inherit;cursor:pointer;padding:2px 4px;opacity:0;transition:opacity 0.2s ease;display:inline-flex;align-items:center}
 .card:hover .card-toggle,.card.card-flipped .card-toggle{opacity:1}
-#truncateBtn{display:inline-flex;align-items:center;gap:6px}
 .card-link-popup{position:absolute;z-index:40;min-width:220px;background:#0f0f18;color:#f4f6f8;border:1px solid rgba(255,255,255,0.18);border-radius:8px;padding:10px;box-shadow:0 12px 28px rgba(0,0,0,0.5);font-size:13px;line-height:1.4}
 .card-link-popup.hidden{display:none}
 .card-link-popup ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
@@ -106,9 +105,6 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 .project-option.empty{color:rgba(255,255,255,0.6);cursor:default}
 
 /* Settings modal */
-#sprintOnlyBtn,#showMeetingsBtn,#showRegularBtn,#truncateBtn,#settingsBtn{margin-left:8px;padding:6px 10px;flex-shrink:0}
-#showRegularBtn{margin-left:4px}
-#sprintOnlyBtn.active,#showMeetingsBtn.active,#showRegularBtn.active,#truncateBtn.active{background:#5b2e8a;color:#fff}
 .modal{position:fixed;top:0;left:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;z-index:1000}
 .modal.hidden{display:none}
 .modal-backdrop{position:absolute;inset:0;background:rgba(0,0,0,0.6)}
@@ -292,3 +288,16 @@ a.list-edit-btn{display:inline-block;color:inherit;text-decoration:none}
 .holiday-row{display:flex;align-items:center;gap:12px}
 .holiday-date{min-width:170px;font-weight:600}
 .holiday-label{flex:1;opacity:.8}
+
+/* Header flyout menu: opens on hover (or click); holds the views, the card filters and the Settings link */
+.menu{position:relative;margin-left:auto;flex-shrink:0}
+.menu-btn{padding:4px 12px;border-radius:6px;border:1px solid #3a3a4d;background:transparent;color:#b78ef5;font-size:20px;line-height:1.2;cursor:pointer}
+.menu-btn:hover,.menu:hover .menu-btn,.menu.open .menu-btn{background:rgba(183,142,245,0.14);border-color:#b78ef5}
+.menu-flyout{display:none;position:absolute;right:0;top:100%;padding-top:6px;z-index:60}
+.menu:hover .menu-flyout,.menu.open .menu-flyout{display:block}
+.menu-panel{min-width:230px;display:flex;flex-direction:column;gap:2px;padding:6px;background:#131320;border:1px solid #563baf;border-radius:8px;box-shadow:0 10px 24px rgba(0,0,0,0.45)}
+.menu-item{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#e6e8ee;font:inherit;font-size:14px;font-weight:600;text-align:left;text-decoration:none;cursor:pointer;white-space:nowrap}
+.menu-item:hover,.menu-item:focus-visible{background:rgba(183,142,245,0.18);outline:none}
+.menu-item.active{background:#5b2e8a;color:#fff}
+.menu-item .mi-icon{width:20px;text-align:center;display:inline-flex;justify-content:center}
+.menu-sep{width:100%;border:0;border-top:1px solid #2a2a3a;margin:4px 0}

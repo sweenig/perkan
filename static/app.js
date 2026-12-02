@@ -849,8 +849,7 @@ function refreshProjectInputs(){
 const sprintOnlyBtn = document.getElementById('sprintOnlyBtn');
 if(sprintOnlyBtn && document.getElementById('board')){
   const syncSprintOnlyBtn = ()=>{
-    sprintOnlyBtn.setAttribute('aria-pressed', sprintOnlyEnabled ? 'true' : 'false');
-    sprintOnlyBtn.classList.toggle('active', sprintOnlyEnabled);
+    setMenuToggle(sprintOnlyBtn, sprintOnlyEnabled, '', {on: 'Show all sprints', off: 'Show current sprint only'});
   };
   syncSprintOnlyBtn();
   sprintOnlyBtn.addEventListener('click', ()=>{
@@ -865,18 +864,11 @@ if(sprintOnlyBtn && document.getElementById('board')){
 if(document.getElementById('board')){
   [
     {id: 'showMeetingsBtn', key: 'showMeetings', noun: 'meeting cards', get: ()=>showMeetings, set: v=>{ showMeetings = v; }},
-    {id: 'showRegularBtn', key: 'showRegular', noun: 'regular cards', get: ()=>showRegular, set: v=>{ showRegular = v; }}
+    {id: 'showRegularBtn', key: 'showRegular', noun: 'non-meeting cards', get: ()=>showRegular, set: v=>{ showRegular = v; }}
   ].forEach(t => {
     const btn = document.getElementById(t.id);
     if(!btn) return;
-    const sync = ()=>{
-      const on = t.get();
-      const label = (on ? 'Showing ' : 'Hiding ') + t.noun + '. Click to ' + (on ? 'hide' : 'show') + ' them.';
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-      btn.title = label;
-      btn.setAttribute('aria-label', label);
-    };
+    const sync = ()=> setMenuToggle(btn, t.get(), t.noun);
     sync();
     btn.addEventListener('click', ()=>{
       t.set(!t.get());
@@ -890,7 +882,9 @@ if(document.getElementById('board')){
 // The header button shows what a click does, like the per-card one: expand while truncating, collapse otherwise.
 function setTruncateBtnLabel(){
   const btn = document.getElementById('truncateBtn');
-  if(btn) btn.innerHTML = expandIconSvg(cardTruncationEnabled) + '<span>Truncate</span>';
+  const icon = btn && btn.querySelector('.mi-icon');
+  if(icon) icon.innerHTML = expandIconSvg(cardTruncationEnabled);
+  syncTruncateMenu(cardTruncationEnabled);
 }
 
 const truncateBtn = document.getElementById('truncateBtn');
@@ -902,9 +896,6 @@ if(truncateBtn){
       cardTruncationEnabled = !cardTruncationEnabled;
       flippedCards.clear();                      // the global mode wins again for every card
       localStorage.setItem('cardTruncationEnabled', cardTruncationEnabled);
-      const btn = document.getElementById('truncateBtn');
-      btn.setAttribute('aria-pressed', cardTruncationEnabled ? 'true' : 'false');
-      btn.classList.toggle('active', cardTruncationEnabled);
       setTruncateBtnLabel();
       render({useLatest: true});
     });
@@ -1644,11 +1635,6 @@ document.addEventListener('keydown', (e)=>{
 });
 
 // Apply initial truncation state to button
-const truncateBtn2 = document.getElementById('truncateBtn');
-if(truncateBtn2 && cardTruncationEnabled){
-  truncateBtn2.setAttribute('aria-pressed', 'true');
-  truncateBtn2.classList.add('active');
-}
 setTruncateBtnLabel();
 
 // Initial render (only on board view page)

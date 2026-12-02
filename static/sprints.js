@@ -1,7 +1,7 @@
 // Sprint planning page: active sprint on top, planned sprints below it, then the backlog
 // (and closed sprints on request). Cards can be dragged between sections and reordered.
 
-const state = { sprints: [], cards: [], columns: {}, projects: [], today: '', showClosed: false, hideDone: false, dragId: null, project: null };
+const state = { sprints: [], cards: [], columns: {}, projects: [], today: '', showClosed: false, showDone: true, showMeetings: true, showRegular: true, dragId: null, project: null };
 const $ = (id) => document.getElementById(id);
 
 async function api(method, url, body) {
@@ -76,6 +76,10 @@ function cardsFor(sprintId, closed) {
 }
 
 const matchesProject = (card) => !state.project || (card.project || '').trim() === state.project;
+// Card-type filter, like the board: meeting cards and regular cards each switch off on their own.
+const matchesType = (card) => (card.meeting ? state.showMeetings : state.showRegular);
+const matchesFilters = (card) => matchesProject(card) && matchesType(card);
+const isFiltering = () => !!state.project || !state.showMeetings || !state.showRegular;
 const isDone = (card) => !!(state.columns[card.column] || {}).is_done;
 
 // ---------------------------------------------------------------- rendering
@@ -86,18 +90,23 @@ function renderSprints() {
   main.replaceChildren();
   const active = state.sprints.find((s) => s.state === 'active');
   const planned = state.sprints.filter((s) => s.state === 'planned');
-  const closed = state.sprints.filter((s) => s.state === 'closed');
+  // oldest first, so the page reads top to bottom as past, present, future
+  const closed = state.sprints.filter((s) => s.state === 'closed')
+    .sort((a, b) => (a.end_date || '').localeCompare(b.end_date || '') || (a.start_date || '').localeCompare(b.start_date || ''));
 
+  if (state.showClosed) closed.forEach((s) => main.appendChild(sectionFor(s, !!active)));
   if (active) main.appendChild(sectionFor(active, !!active));
   else main.appendChild(emptyActive());
   planned.forEach((s) => main.appendChild(sectionFor(s, !!active)));
+  const newRow = el('div', 'sp-new-row');
+  newRow.appendChild(button('＋ New sprint', 'sp-primary', () => openSprintDialog(null), 'Plan a new sprint'));
+  main.appendChild(newRow);
   main.appendChild(backlogSection());
-  if (state.showClosed) closed.forEach((s) => main.appendChild(sectionFor(s, !!active)));
 }
 
 function countLabel(items) {
-  const shown = items.filter(matchesProject).length;
-  const n = state.project ? `${shown}/${items.length}` : `${items.length}`;
+  const shown = items.filter(matchesFilters).length;
+  const n = isFiltering() ? `${shown}/${items.length}` : `${items.length}`;
   return `${n} card${items.length === 1 ? '' : 's'}`;
 }
 
@@ -114,6 +123,7 @@ function renderSprintFilters() {
     const col = state.columns[c.column];
     const inClosed = c.sprint && closedIds.has(c.sprint);
     if (inClosed ? !state.showClosed : (col && col.hidden && !col.is_done)) return;   // not shown on this page
+    if (!matchesType(c)) return;
     const name = (c.project || '').trim();
     if (name) counts.set(name, (counts.get(name) || 0) + 1);
   });
@@ -189,7 +199,7 @@ function sectionFor(sprint, hasActive) {
   }
   if (sprint.goal) head.appendChild(el('span', 'sp-goal', sprint.goal));
   box.appendChild(head);
-  box.appendChild(listFor(box, items.filter(matchesProject), sprint.id, closed));
+  box.appendChild(listFor(box, items.filter(matchesFilters), sprint.id, closed));
   if (!closed) wireDrop(box, sprint.id);
   return box;
 }
@@ -203,7 +213,7 @@ function backlogSection() {
     el('span', 'sp-meta', countLabel(items)), el('span', 'sp-spacer'));
   head.appendChild(button('＋ Add card', '', () => openCardDialog('top'), 'Add a card at the top of the backlog'));
   box.appendChild(head);
-  box.appendChild(listFor(box, items.filter(matchesProject), null, false));
+  box.appendChild(listFor(box, items.filter(matchesFilters), null, false));
   const bottom = button('＋ Add card', 'sp-add-bottom', () => openCardDialog('bottom'), 'Add a card at the bottom of the backlog');
   box.appendChild(bottom);
   wireDrop(box, 'backlog');
@@ -212,7 +222,7 @@ function backlogSection() {
 
 function listFor(box, items, sprintId, closed) {
   const ul = el('ul', 'sp-list');
-  if (state.hideDone) items = items.filter((c) => !isDone(c));
+  if (!state.showDone) items = items.filter((c) => !isDone(c));
   if (!items.length) ul.appendChild(el('li', 'sp-empty', closed ? 'No cards.' : 'Drop cards here.'));
   items.forEach((card) => ul.appendChild(cardRow(card, closed)));
   return ul;
@@ -399,19 +409,25 @@ function openSprintDialog(sprint) {
   $('sprintDialog').showModal();
 }
 
-$('newSprintBtn').addEventListener('click', () => openSprintDialog(null));
 // app.js closes its edit dialog after save, delete, duplicate or cancel; reload so the rows show the result.
 document.addEventListener('cardEditClosed', () => load());
-$('showClosed').addEventListener('change', (e) => { state.showClosed = e.target.checked; renderSprints(); });
-
-// Remembered across page loads, like the truncate toggle on the list page.
-try { state.hideDone = localStorage.getItem('sprintsHideDone') === 'true'; } catch (e) { /* storage unavailable */ }
-$('hideDone').checked = state.hideDone;
-$('hideDone').addEventListener('change', (e) => {
-  state.hideDone = e.target.checked;
-  try { localStorage.setItem('sprintsHideDone', state.hideDone); } catch (err) { /* ignore */ }
-  renderSprints();
-});
+// Header toggle buttons, styled and labelled like the board's. The last three are remembered across page loads.
+function wireToggle(id, key, noun, store) {
+  const btn = $(id);
+  const sync = () => setMenuToggle(btn, state[key], noun);
+  if (store) { try { const v = localStorage.getItem(store); if (v !== null) state[key] = v === 'true'; } catch (e) { /* storage unavailable */ } }
+  sync();
+  btn.addEventListener('click', () => {
+    state[key] = !state[key];
+    if (store) { try { localStorage.setItem(store, String(state[key])); } catch (e) { /* ignore */ } }
+    sync();
+    renderSprints();
+  });
+}
+wireToggle('showClosedBtn', 'showClosed', 'closed sprints', null);
+wireToggle('showDoneBtn', 'showDone', 'done cards', 'sprintsShowDone');
+wireToggle('showMeetingsBtn', 'showMeetings', 'meeting cards', 'sprintsShowMeetings');
+wireToggle('showRegularBtn', 'showRegular', 'non-meeting cards', 'sprintsShowRegular');
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 
 $('sprintForm').addEventListener('submit', async (e) => {

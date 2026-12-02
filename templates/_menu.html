@@ -1,0 +1,40 @@
+{# AI-assisted tools generated or optimized code for the Perkan header flyout menu; human developers reviewed, tested, and validated it for security and reproducibility. #}
+{# Included by every page after `{% set view = ... %}`: board, list, sprints, burnup, projectsummary, settings or card. #}
+{% macro nav(key, href, icon, label) -%}
+<a href="{{ href }}" class="menu-item{% if view == key %} active{% endif %}"{% if view == key %} aria-current="page"{% endif %} role="menuitem"><span class="mi-icon">{{ icon }}</span><span class="mi-text">{{ label }}</span></a>
+{%- endmacro %}
+{% macro toggle(id, icon, on_by_default=True) -%}
+<button type="button" id="{{ id }}" class="menu-item{% if on_by_default %} active{% endif %}" role="menuitemcheckbox" aria-pressed="{{ 'true' if on_by_default else 'false' }}"><span class="mi-icon">{{ icon }}</span><span class="mi-text"></span></button>
+{%- endmacro %}
+<div class="menu" id="mainMenu">
+  <button type="button" id="menuBtn" class="menu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="menuFlyout" title="Menu" aria-label="Menu">☰</button>
+  <div class="menu-flyout" id="menuFlyout">
+    <div class="menu-panel" role="menu">
+      {{ nav('board', '/', '🎯', 'Board') }}
+      {{ nav('list', '/list', '📋', 'List') }}
+      {{ nav('sprints', '/sprints', '🏃', 'Sprints') }}
+      {{ nav('burnup', '/burnup', '📈', 'Burn-up') }}
+      {{ nav('projectsummary', '/projectsummary', '📊', 'Projects') }}
+      {% if view in ('board', 'list', 'sprints') %}
+      <hr class="menu-sep">
+      {% if view == 'board' %}
+      {{ toggle('sprintOnlyBtn', '🏃', False) }}
+      {% endif %}
+      {% if view == 'sprints' %}
+      {{ toggle('showClosedBtn', '🔒', False) }}
+      {{ toggle('showDoneBtn', '✔') }}
+      {% endif %}
+      {% if view in ('board', 'sprints') %}
+      {{ toggle('showMeetingsBtn', '📅') }}
+      {{ toggle('showRegularBtn', '☑') }}
+      {% endif %}
+      {% if view in ('board', 'list') %}
+      {{ toggle('truncateBtn', '↕', False) }}
+      {% endif %}
+      {% endif %}
+      <hr class="menu-sep">
+      <a id="settingsBtn" href="/settings" class="menu-item{% if view == 'settings' %} active{% endif %}"{% if view == 'settings' %} aria-current="page"{% endif %} role="menuitem"><span class="mi-icon">⚙️</span><span class="mi-text">Settings</span></a>
+    </div>
+  </div>
+</div>
+<script src="/static/menu.js"></script>

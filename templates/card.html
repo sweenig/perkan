@@ -11,14 +11,7 @@
   <body class="card-page-body">
     <header>
       <div class="header-top">
-        <div class="view-switcher">
-          <a href="/" class="view-link">🎯 Board</a>
-          <a href="/list" class="view-link">📋 List</a>
-          <a href="/sprints" class="view-link">🏃 Sprints</a>
-          <a href="/burnup" class="view-link">📈 Burn-up</a>
-          <a href="/projectsummary" class="view-link">📊 Projects</a>
-        </div>
-        <a id="settingsBtn" href="/settings" class="view-link" title="Board settings">⚙️ Settings</a>
+        {% set view = 'card' %}{% include '_menu.html' %}
       </div>
     </header>
     <main id="cardPage" class="card-page" data-card-id="{{ card_id }}" data-found="{{ 'true' if found else 'false' }}">

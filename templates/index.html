@@ -10,19 +10,8 @@
   <body>
     <header>
       <div class="header-top">
-        <div class="view-switcher">
-          <span class="view-link active">🎯 Board</span>
-          <a href="/list" class="view-link">📋 List</a>
-          <a href="/sprints" class="view-link">🏃 Sprints</a>
-          <a href="/burnup" class="view-link">📈 Burn-up</a>
-          <a href="/projectsummary" class="view-link">📊 Projects</a>
-        </div>
         <div id="projectFilters" class="project-filters" aria-live="polite"></div>
-        <button id="sprintOnlyBtn" title="Show only cards in the active sprint" aria-pressed="false">🏃 Current sprint</button>
-        <button id="showMeetingsBtn" class="active" title="Showing meeting cards. Click to hide them." aria-pressed="true">📅</button>
-        <button id="showRegularBtn" class="active" title="Showing regular cards. Click to hide them." aria-pressed="true">☑</button>
-        <button id="truncateBtn" title="Toggle card truncation" aria-pressed="false">Truncate</button>
-        <a id="settingsBtn" href="/settings" class="view-link" title="Board settings">⚙️ Settings</a>
+        {% set view = 'board' %}{% include '_menu.html' %}
       </div>
     </header>
     <main id="board" class="board">

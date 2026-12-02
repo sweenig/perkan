@@ -1,5 +1,4 @@
 .sp-main{padding:20px;max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
-.sp-toggle{font-size:14px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .sp-btn{padding:6px 12px;border-radius:6px;border:1px solid #444;background:#1b1b27;color:#e6e8ee;cursor:pointer;font:inherit;font-size:13px}
 .sp-btn:hover:not(:disabled){border-color:#b78ef5;background:rgba(183,142,245,.15)}
 .sp-btn:disabled{opacity:.5;cursor:not-allowed}
@@ -50,3 +49,7 @@ a.sp-edit{display:inline-block;text-decoration:none}
 
 .sp-pill.sp-added{background:#5a3d12;color:#ffd699}
 .sp-added-count{color:#ffd699}
+.sp-new-row{display:flex;justify-content:flex-start}
+/* The header stays in view while the sprints scroll. The body must grow with its content, or sticky stops after one screen. */
+body.sprints-page{height:auto}
+body.sprints-page>header{position:sticky;top:0;z-index:70}
