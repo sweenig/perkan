@@ -27,6 +27,8 @@ async function renderStatusSettings(){
         <input class="col-stack" type="checkbox" data-id="${col.id}" ${col.stacked ? 'checked' : ''} />
         Stack
       </label>
+      <input class="col-stack-group" type="number" min="1" step="1" data-id="${col.id}" value="${col.stack_group || 1}" ${col.stacked ? '' : 'hidden'}
+        title="Stack group: only stacked columns next to each other with the same group number share a slot" style="width:48px" />
       <label class="col-hide-toggle" title="Time cards spend in this column counts as time spent on the sprint burn-up (tick In Progress, not waiting columns)">
         <input class="col-work" type="checkbox" data-id="${col.id}" ${col.counts_as_work ? 'checked' : ''} />
         Counts as work
@@ -83,6 +85,16 @@ async function renderStatusSettings(){
       const id = e.target.dataset.id;
       const stacked = e.target.checked;
       await fetch('/api/column/' + id, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({stacked})});
+      const g = document.querySelector('.col-stack-group[data-id="' + id + '"]');
+      if(g) g.hidden = !stacked;
+    });
+  });
+  document.querySelectorAll('.col-stack-group').forEach(inp=>{
+    inp.addEventListener('change', async (e)=>{
+      const id = e.target.dataset.id;
+      const stack_group = Math.max(1, parseInt(e.target.value, 10) || 1);
+      e.target.value = stack_group;
+      await fetch('/api/column/' + id, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({stack_group})});
     });
   });
   document.querySelectorAll('.col-current-done').forEach(inp=>{

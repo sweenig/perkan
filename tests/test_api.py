@@ -441,7 +441,7 @@ class CardNoteTests(Base):
         db._migrate_15_to_16(conn)                                    # safe to run twice
         row = conn.execute('SELECT text, source, edited_at FROM card_notes').fetchone()
         self.assertEqual((row['text'], row['source'], row['edited_at']), ('kept', 'mcp', None))
-        self.assertEqual(db.SCHEMA_VERSION, 16)
+        self.assertEqual(db.SCHEMA_VERSION, 17)
 
     def mcp(self, name, **arguments):
         r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
@@ -1241,13 +1241,64 @@ class StackedColumnTests(Base):
         self.assertEqual(json.loads(out[0]), {'todo': False, 'inprogress': True, 'blocked': False, 'done': False})   # kept
         self.assertEqual(out[1], str(db.SCHEMA_VERSION))
 
+    def groups(self, url='/api/columns'):
+        return {c['id']: c['stack_group'] for c in self.get(url)['columns']}
+
+    def test_stack_group_defaults_to_1_and_is_set_through_api_and_mcp(self):
+        self.assertEqual(set(self.groups().values()), {1})
+        r = self.c.put('/api/column/doing', json={'stack_group': '2'})            # clients send strings
+        self.assertEqual(r.get_json()['stack_group'], 2)
+        self.assertEqual(self.groups()['doing'], 2)
+        self.assertEqual(next(c for c in self.get('/api/board')['columns'] if c['id'] == 'doing')['stack_group'], 2)
+        self.c.put('/api/column/doing', json={'stack_group': 0})                  # not a valid group: ignored
+        self.c.put('/api/column/doing', json={'stack_group': 'x'})
+        self.assertEqual(self.groups()['doing'], 2)
+        made = self.call('create_column', title='Other', stacked=True, stack_group=3)
+        self.assertEqual(made['stack_group'], 3)
+        self.call('update_column', id=made['id'], stack_group=4)
+        self.assertEqual(self.groups()[made['id']], 4)
+        self.assertEqual(self.call('list_columns')['columns'][-1]['stack_group'], 4)
+        tools = {t['name']: t for t in self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}).get_json()['result']['tools']}
+        for name in ('create_column', 'update_column'):
+            self.assertIn('stack_group', tools[name]['inputSchema']['properties'])
+
+    def test_stack_group_survives_export_import(self):
+        self.c.put('/api/column/doing', json={'stacked': True, 'stack_group': 2})
+        exported = json.loads(self.c.get('/api/board/export').data)
+        self.c.put('/api/column/doing', json={'stack_group': 1})
+        r = self.c.post('/api/board/import', data={'mode': 'replace', 'file': (io.BytesIO(json.dumps(exported).encode()), 'f.json')},
+                        content_type='multipart/form-data')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(self.groups()['doing'], 2)
+
+    def test_v16_database_gains_stack_group_and_keeps_existing_stacks(self):
+        import sqlite3
+        import subprocess
+        d = tempfile.mkdtemp(prefix='perkan-v16-')
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        prefix = "import os; os.environ['PERKAN_DATA_DIR']=%r; import sys; sys.path.insert(0,%r); import app, db, json\n" % (d, root)
+        subprocess.run([sys.executable, '-c', prefix + "app.app.test_client().put('/api/column/inprogress', json={'stacked': True})"], check=True)
+        conn = sqlite3.connect(os.path.join(d, 'perkan.db'))
+        conn.execute('ALTER TABLE columns DROP COLUMN stack_group')                # added in v17
+        conn.execute('PRAGMA user_version = 16')
+        conn.commit()
+        conn.close()
+        out = subprocess.run([sys.executable, '-c', prefix + "c=app.app.test_client()\n"
+                              "print(json.dumps({x['id']: [x['stacked'], x['stack_group']] for x in c.get('/api/columns').get_json()['columns']}))\n"
+                              "print(db._connect().execute('PRAGMA user_version').fetchone()[0])"],
+                             capture_output=True, text=True, check=True).stdout.split('\n')
+        self.assertEqual(json.loads(out[0])['inprogress'], [True, 1])             # still stacked, in the one old group
+        self.assertEqual(out[1], str(db.SCHEMA_VERSION))
+
     def test_board_and_settings_pages_wire_the_stack(self):
         js = self.c.get('/static/app.js').data
         self.assertIn(b'column-stack', js)
         self.assertIn(b'stacked', js)
         self.assertIn(b'lastStacked', js)               # neighbouring stacked columns share a slot
+        self.assertIn(b'lastGroup', js)                 # ... but only within the same stack group
         self.assertIn(b'.column-stack', self.c.get('/static/style.css').data)
         self.assertIn(b'col-stack', self.c.get('/static/settings.js').data)
+        self.assertIn(b'col-stack-group', self.c.get('/static/settings.js').data)
 
 
 class BurnupTests(Base):
