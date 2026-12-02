@@ -320,11 +320,11 @@ class McpTests(Base):
         self.assert_invariants()
 
     def test_sprint_tools(self):
-        sp = self.call('create_sprint', end_date=day(3), start='true')
-        self.assertEqual(sp['start_date'], day(0))           # no start_date given: today
-        self.assertEqual(sp['state'], 'active')
-        card = self.call('create_card', title='s', sprint='active')
+        sp = self.call('create_sprint', end_date=day(3))
+        self.assertEqual((sp['state'], sp['start_date']), ('planned', day(0)))           # no start_date given: today
+        card = self.call('create_card', title='s', sprint=sp['id'])        # planned before the start, so it is committed
         self.assertEqual(card['sprint'], sp['id'])
+        self.assertEqual(self.call('start_sprint', id=sp['id'])['state'], 'active')
         self.assertEqual([c['id'] for c in self.call('list_cards', sprint='active')['cards']], [card['id']])
         self.call('update_card', id=card['id'], column='done')
         out = self.call('complete_sprint', id=sp['id'], start_next='true')
@@ -826,9 +826,9 @@ class SprintTests(Base):
 
     def test_complete_carry_over(self):
         a = self.mk(day(3))
-        self.c.post('/api/sprint/%s/start' % a['id'])
-        for cid in ('t1', 'd1', 'd2'):
+        for cid in ('t1', 'd1', 'd2'):       # joined before the start: committed, whatever the clock does between the calls
             self.c.put('/api/card/' + cid, json={'sprint': a['id']})
+        self.c.post('/api/sprint/%s/start' % a['id'])
         self.c.put('/api/card/d2', json={'column': 'done'})
         r = self.c.post('/api/sprint/%s/complete' % a['id'], json={'next_end_date': day(10)})
         self.assertEqual(r.status_code, 200, r.get_json())
@@ -881,9 +881,9 @@ class SprintTests(Base):
 
     def test_stats_by_sprint(self):
         a = self.mk(day(3))
-        self.c.post('/api/sprint/%s/start' % a['id'])
-        for cid in ('t1', 'd1'):
+        for cid in ('t1', 'd1'):             # joined before the start: committed, whatever the clock does between the calls
             self.c.put('/api/card/' + cid, json={'sprint': a['id']})
+        self.c.post('/api/sprint/%s/start' % a['id'])
         self.c.put('/api/card/d1', json={'column': 'done'})
         st = self.get('/api/stats')
         self.assertEqual((st['by_sprint'][a['id']]['committed'], st['by_sprint'][a['id']]['completed']), (2, 1))
@@ -2170,6 +2170,8 @@ class ProjectSummaryTests(Base):
         self.assertIn("function renderProjTable()", js)
         self.assertIn("'bu-group-btn'", js)                                               # the card table folds by sprint
         self.assertIn("$('psSprint').disabled = all", js)                                 # all sprints disables the dropdown
+        self.assertIn("Hours worked", js)                                                 # hours axis on the right of the bars
+        self.assertIn("position: 'right'", js)
         self.assertIn("stacked: true", js)                                                # bars stack the cards
         self.assertIn("localStorage.setItem(DONUT_KEY", js)                               # the hide-donut choice is kept
         self.assertIn(b'id="buProjDonutBtn"', html)

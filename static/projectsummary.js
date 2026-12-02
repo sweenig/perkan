@@ -118,6 +118,15 @@ async function buildProjects() {
   if (sel.value) showProject();
 }
 
+// y axis for the bars: the top rounded up to a whole number of nice hour steps (0.25 h ... 500 h), so the minute
+// ticks on the left and the hour ticks on the right sit at the same heights. Returns { max, ticks } in minutes.
+function hourAxis(maxMinutes) {
+  const hours = Math.max(maxMinutes, 1) / 60;
+  const step = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => hours / s <= 6) || 1000;
+  const n = Math.max(1, Math.ceil(hours / step - 1e-9));
+  return { max: n * step * 60, ticks: Array.from({ length: n + 1 }, (_, i) => i * step * 60) };
+}
+
 const CARD_PALETTE = ['#b78ef5', '#5ac3ab', '#f5a45d', '#76c7ee', '#e45df5', '#d5b82a', '#21c94c', '#ce7373'];
 // a card's colour is its rank among the project's cards (same in the bars and the donut); "Other" has no id and is gray
 const cardColor = (i, id) => (id === null ? '#6b7280' : CARD_PALETTE[i % CARD_PALETTE.length]);
@@ -171,6 +180,7 @@ async function showProject() {
     ? `${fmtMinutesBoth(d.total_minutes)} worked across ${d.cards.length} cards, ${fmtDate(d.first, { month: 'short', day: 'numeric', year: 'numeric' })} to ${fmtDate(d.last, { month: 'short', day: 'numeric', year: 'numeric' })}.`
     : `No time worked on ${d.project} yet (${d.cards.length} cards).`;
   if (d.buckets.length) {
+    const axis = hourAxis(Math.max(0, ...d.buckets.map((b) => b.minutes)));
     projBars = new Chart($('buProjBars'), {
       type: 'bar',
       // stacked: every card (the donut's top 25, plus Other) adds its minutes to the bar's height; same colours as the donut
@@ -183,7 +193,11 @@ async function showProject() {
         interaction: { mode: 'nearest', intersect: true },
         scales: {
           x: { stacked: true, ticks: { color: text, maxRotation: 60, autoSkip: true }, grid: { color: grid } },
-          y: { stacked: true, beginAtZero: true, title: { display: true, text: 'Minutes worked', color: text }, ticks: { color: text }, grid: { color: grid } },
+          // two scales for the same bars: minutes on the left, hours on the right, with gridlines at the same heights
+          y: { stacked: true, min: 0, max: axis.max, afterBuildTicks: (s) => { s.ticks = axis.ticks.map((value) => ({ value })); },
+            title: { display: true, text: 'Minutes worked', color: text }, ticks: { color: text }, grid: { color: grid } },
+          y1: { position: 'right', min: 0, max: axis.max, afterBuildTicks: (s) => { s.ticks = axis.ticks.map((value) => ({ value })); },
+            title: { display: true, text: 'Hours worked', color: text }, ticks: { color: text, callback: (v) => fmtHours(v) }, grid: { drawOnChartArea: false } },
         },
         plugins: {
           legend: { display: false },
