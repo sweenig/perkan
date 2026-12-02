@@ -2150,6 +2150,17 @@ class ProjectSummaryTests(Base):
         by = {s['title']: s['minutes'] for s in hidden['series']}
         self.assertEqual((by['A'], by['B']), ([180, 120, 120, 0], [0, 0, 0, 60]))   # the stacks drop the same buckets
 
+    def test_a_day_with_only_seconds_of_work_counts_as_empty_when_hiding(self):
+        cid = self.card('Blip', rows=[('todo', '2026-11-01 08:00', 'api')])
+        with db.write() as conn:       # 13 seconds in 'doing' on 11-06: rounds to 0 min, so the bar would be invisible
+            for col, at in (('doing', '2026-11-06T19:01:37Z'), ('done', '2026-11-06T19:01:50Z')):
+                conn.execute('INSERT INTO card_history (card_id, from_column, to_column, at, source) VALUES (?,?,?,?,?)', (cid, None, col, at, 'api'))
+        shown = {b['start']: b['minutes'] for b in self.summary()['buckets']}
+        self.assertEqual(shown['2026-11-06'], 0)                                   # visible when empties are shown
+        hidden = self.summary(hide_empty=True)
+        self.assertNotIn('2026-11-06', [b['start'] for b in hidden['buckets']])
+        self.assertEqual(hidden['hidden_buckets'], 4)                              # 11-05..11-08, the blip day included
+
     def test_empty_weeks_and_months_are_hidden_too(self):
         self.card('Old', rows=[('todo', '2026-10-01 08:00', 'api'), ('doing', '2026-10-12 09:00', 'api'), ('todo', '2026-10-12 10:00', 'api')])
         weeks = self.summary(bucket='week')

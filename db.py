@@ -1187,8 +1187,8 @@ def project_summary(conn, project, bucket='day', now=None, hide_empty=False):
         first, last = min(per_day), max(per_day)
         k = key(first)
         while k <= last:
-            if hide_empty and not sums.get(k):
-                hidden += 1       # no work in this day/week/month: leave it off the axis
+            if hide_empty and round(sums.get(k, 0.0)) == 0:
+                hidden += 1       # no work in this day/week/month (under half a minute shows as 0): leave it off the axis
             else:
                 buckets.append({'start': k.isoformat(), 'label': k.strftime('%Y-%m') if bucket == 'month' else k.isoformat(),
                                 'minutes': sums.get(k, 0.0)})
