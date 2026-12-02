@@ -455,10 +455,10 @@ function openSprintDialog(sprint) {
 
 // app.js closes its edit dialog after save, delete, duplicate or cancel; reload so the rows show the result.
 document.addEventListener('cardEditClosed', () => load());
-// Header toggle buttons, styled and labelled like the board's. The last three are remembered across page loads.
-function wireToggle(id, key, noun, store) {
+// Header switches, styled like the board's. The last three are remembered across page loads.
+function wireToggle(id, key, store) {
   const btn = $(id);
-  const sync = () => setMenuToggle(btn, state[key], noun);
+  const sync = () => setMenuToggle(btn, state[key]);
   if (store) { try { const v = localStorage.getItem(store); if (v !== null) state[key] = v === 'true'; } catch (e) { /* storage unavailable */ } }
   sync();
   btn.addEventListener('click', () => {
@@ -468,10 +468,10 @@ function wireToggle(id, key, noun, store) {
     renderSprints();
   });
 }
-wireToggle('showClosedBtn', 'showClosed', 'closed sprints', null);
-wireToggle('showDoneBtn', 'showDone', 'done cards', 'sprintsShowDone');
-wireToggle('showMeetingsBtn', 'showMeetings', 'meeting cards', 'sprintsShowMeetings');
-wireToggle('showRegularBtn', 'showRegular', 'non-meeting cards', 'sprintsShowRegular');
+wireToggle('showClosedBtn', 'showClosed', null);
+wireToggle('showDoneBtn', 'showDone', 'sprintsShowDone');
+wireToggle('showMeetingsBtn', 'showMeetings', 'sprintsShowMeetings');
+wireToggle('showRegularBtn', 'showRegular', 'sprintsShowRegular');
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 
 $('sprintForm').addEventListener('submit', async (e) => {

@@ -1963,6 +1963,21 @@ class PageTests(Base):
                 self.assertEqual(b'id="%s"' % ident in head, ident in wanted, (url, ident))
         self.assertEqual(self.c.get('/static/menu.js').status_code, 200)
 
+    def test_menu_filters_are_labelled_switches_on_the_right(self):
+        # Behaviour (what on and off do) is tested in jsdom, tests/js/sprints.test.js; this checks the rendered markup.
+        board = self.c.get('/').data.decode()
+        for label in ('All Sprints', 'Meeting cards', 'Non-Meeting cards', 'Full Description'):
+            self.assertIn('<span class="mi-text">%s</span><span class="mi-track"' % label, board)
+        self.assertEqual(board.count('menu-switch'), 4)
+        self.assertEqual(board.count('role="menuitemcheckbox"'), 4)
+        self.assertNotIn('aria-pressed', board.split('</header>')[0])
+        sprints = self.c.get('/sprints').data.decode()
+        for label in ('Closed sprints', 'Done cards', 'Meeting cards', 'Non-Meeting cards'):
+            self.assertIn('<span class="mi-text">%s</span>' % label, sprints)
+        self.assertIn('Full Description', self.c.get('/list').data.decode())
+        css = self.c.get('/static/style.css').data
+        self.assertIn(b'.menu-switch.on .mi-track::after{transform:translateX(', css)
+
     def test_sprints_page_filters_are_toggle_buttons_including_meeting_cards(self):
         page = self.c.get('/sprints').data
         for ident in (b'id="showClosedBtn"', b'id="showDoneBtn"', b'id="showMeetingsBtn"', b'id="showRegularBtn"'):

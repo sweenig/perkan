@@ -80,3 +80,52 @@ for (const [why, makeBusy] of Object.entries(busy)) {
     page.close();
   });
 }
+
+// ---- header switches
+const sw = (page, id) => page.document.getElementById(id);
+const labelOf = (page, id) => sw(page, id).querySelector('.mi-text').textContent;
+const withMeeting = () => {
+  const d = sampleData();
+  d.cards.push({ id: 'm1', title: 'Standup', column: 'todo', project: 'Alpha', sprint: 's1', meeting: true });
+  return d;
+};
+
+test('switches: labels are fixed and the state shows in aria-checked and the on class, not in the row fill', async () => {
+  const page = await open('/sprints', withMeeting());
+  assert.deepEqual(['showClosedBtn', 'showDoneBtn', 'showMeetingsBtn', 'showRegularBtn'].map((id) => labelOf(page, id)),
+    ['Closed sprints', 'Done cards', 'Meeting cards', 'Non-Meeting cards']);
+  assert.equal(sw(page, 'showMeetingsBtn').getAttribute('aria-checked'), 'true');
+  assert.equal(sw(page, 'showClosedBtn').getAttribute('aria-checked'), 'false');
+  assert.ok(sw(page, 'showMeetingsBtn').classList.contains('on'));
+  assert.ok(!sw(page, 'showMeetingsBtn').classList.contains('active'), 'no purple row fill');
+  assert.ok(sw(page, 'showMeetingsBtn').querySelector('.mi-track'));
+  page.close();
+});
+
+test('switches: Meeting cards off hides meeting cards and on shows them again; the label stays', async () => {
+  const page = await open('/sprints', withMeeting());
+  assert.ok(titles(page).includes('Standup'));
+  sw(page, 'showMeetingsBtn').click();
+  assert.ok(!titles(page).includes('Standup'), 'off = hidden');
+  assert.ok(titles(page).includes('Alpha card'), 'other cards stay');
+  assert.equal(sw(page, 'showMeetingsBtn').getAttribute('aria-checked'), 'false');
+  assert.equal(labelOf(page, 'showMeetingsBtn'), 'Meeting cards');
+  assert.equal(page.window.localStorage.getItem('sprintsShowMeetings'), 'false');
+  sw(page, 'showMeetingsBtn').click();
+  assert.ok(titles(page).includes('Standup'), 'on = shown');
+  page.close();
+});
+
+test('switches: Non-Meeting cards off hides the regular cards', async () => {
+  const page = await open('/sprints', withMeeting());
+  sw(page, 'showRegularBtn').click();
+  assert.deepEqual(titles(page), ['Standup']);
+  page.close();
+});
+
+test('switches: a saved off choice is applied on load', async () => {
+  const page = await openPage('sprints', '/sprints', withMeeting(), { localStorage: { sprintsShowMeetings: 'false' } });
+  assert.equal(sw(page, 'showMeetingsBtn').getAttribute('aria-checked'), 'false');
+  assert.ok(!titles(page).includes('Standup'));
+  page.close();
+});
