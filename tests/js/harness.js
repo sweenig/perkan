@@ -37,6 +37,7 @@ async function openPage(name, url, data, opts = {}) {
     if (p.pathname === '/api/columns') return { columns: page.data.columns };
     if (p.pathname === '/api/cards') return { cards: page.data.cards };
     if (p.pathname === '/api/projects') return { projects: page.data.projects };
+    if (p.pathname === '/api/board') return boardOf(page.data);     // the board and list pages
     throw new Error('unexpected request ' + u);
   };
   const dom = new JSDOM(pageHtml(name), {
@@ -60,6 +61,13 @@ async function openPage(name, url, data, opts = {}) {
   await page.settle();                                  // the page's own load() finishes
   assert.deepEqual(page.errors, [], 'the page threw while loading');
   return page;
+}
+
+// /api/board's shape from the sample data: columns carry their cards; active_sprint is the active sprint's id.
+function boardOf(d) {
+  const active = d.sprints.find((s) => s.state === 'active');
+  return { columns: d.columns.map((c) => ({ ...c, cards: d.cards.filter((k) => k.column === c.id) })),
+           projects: d.projects, active_sprint: active ? active.id : null };
 }
 
 const sampleData = () => ({

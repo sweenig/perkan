@@ -2459,7 +2459,8 @@ class CardTagTests(Base):
         self.assertIn('.modal:not(.hidden), .split-modal:not(.hidden)', app_js)   # the board's rule this mirrors
 
     def test_project_filter_lives_in_the_url_on_board_list_and_sprints(self):
-        # Smoke checks for the board and list scripts; the sprints page is tested for behaviour in tests/js.
+        # Smoke checks only, kept on purpose: the behaviour on the board, list and sprints pages (read on load, write on
+        # pick, remove on un-pick, drop an unknown project) is tested in jsdom by tests/js/{board,list,sprints}.test.js.
         app_js = self.c.get('/static/app.js').data.decode()
         self.assertIn("new URLSearchParams(location.search).get('project')", app_js)   # read on load
         self.assertIn("params.set('project', name)", app_js)                            # written on pick
