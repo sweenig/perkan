@@ -1,0 +1,3 @@
+# Keep these two on LF so an edit shows only the lines it changed.
+static/style.css text eol=lf
+templates/index.html text eol=lf
