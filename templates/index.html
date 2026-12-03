@@ -10,8 +10,9 @@
   <body>
     <header>
       <div class="header-top">
+        {% set view = 'board' %}{% include '_nav.html' %}
         <div id="projectFilters" class="project-filters" aria-live="polite"></div>
-        {% set view = 'board' %}{% include '_menu.html' %}
+        {% include '_menu.html' %}
       </div>
     </header>
     <main id="board" class="board">

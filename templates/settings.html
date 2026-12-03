@@ -10,8 +10,9 @@
   <body class="settings-page">
     <header>
       <div class="header-top">
+        {% set view = 'settings' %}{% include '_nav.html' %}
         <div class="project-filters"></div>
-        {% set view = 'settings' %}{% include '_menu.html' %}
+        {% include '_menu.html' %}
       </div>
     </header>
     <main class="settings-main">

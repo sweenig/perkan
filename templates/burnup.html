@@ -11,8 +11,9 @@
   <body class="burnup-page">
     <header>
       <div class="header-top">
+        {% set view = 'burnup' %}{% include '_nav.html' %}
         <div class="project-filters"></div>
-        {% set view = 'burnup' %}{% include '_menu.html' %}
+        {% include '_menu.html' %}
       </div>
     </header>
     <div class="bu-picker">

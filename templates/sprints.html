@@ -11,8 +11,9 @@
   <body class="sprints-page">
     <header>
       <div class="header-top">
+        {% set view = 'sprints' %}{% include '_nav.html' %}
         <div id="projectFilters" class="project-filters" aria-live="polite"></div>
-        {% set view = 'sprints' %}{% include '_menu.html' %}
+        {% include '_menu.html' %}
       </div>
     </header>
     <main id="sprintsMain" class="sp-main" aria-live="polite"></main>
