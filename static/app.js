@@ -369,13 +369,15 @@ function createCardElement(card, projectMap) {
   el.dataset.id = card.id;
   el.dataset.order = card.order !== undefined ? card.order : 0;
   el.innerHTML = `
-    <div class="card-title">${escapeHtml(card.title)}</div>
+    <div class="card-head">
+      ${card.meeting ? `<div class="card-meeting" title="This card is a meeting on the calendar" aria-label="Meeting">📅</div>` : ''}
+      <div class="card-title">${escapeHtml(card.title)}</div>
+    </div>
     <div class="card-desc">${escapeHtmlWithBr(card.description || '')}</div>
     ${tagChipsHtml(card.tags)}
     <div class="card-footer">
       <div class="card-footer-left">
         ${linkCount > 0 ? `<div class="card-links" title="${linkCount} link${linkCount!==1?'s':''}">🔗 ${linkCount}</div>` : ''}
-        ${card.meeting ? `<div class="card-meeting" title="Came from a meeting on the calendar" aria-label="Meeting">📅</div>` : ''}
         ${card.work_minutes !== undefined ? `<div class="card-age" title="Total time worked (time in columns that count as work). In this column since ${fmtDateTime(card.column_since)}">⏱ ${fmtMinutes(card.work_minutes)}</div>` : ''}
         ${card.added_after_start ? `<div class="card-added" title="Added to its sprint after the sprint started${card.added_to_sprint_at ? ' (' + fmtDateTime(card.added_to_sprint_at) + ')' : ''}">＋ added mid-sprint</div>` : ''}
       </div>
@@ -963,7 +965,7 @@ cardEditModal.innerHTML = `
       <input id="editCardAssignee" class="modal-input" placeholder="Assignee (optional)" />
       <label>Tags:</label>
       <input id="editCardTags" class="modal-input" placeholder="Tags, separated by commas (optional)" />
-      <label class="meeting-check"><input type="checkbox" id="editCardMeeting" /> Came from a meeting</label>
+      <label class="meeting-check"><input type="checkbox" id="editCardMeeting" /> Is a meeting on the calendar</label>
       <label>Description:</label>
       <textarea id="editCardDesc" placeholder="Description (optional)"></textarea>
       <div id="editCardTimeline" class="timeline-section" style="display:none"></div>

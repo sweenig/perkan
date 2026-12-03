@@ -270,7 +270,7 @@ TOOLS = [
            'position': {'type': 'integer', 'description': 'Index within the column (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': dict(_STR, description='Hex color; ignored if project set.'),
            'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
-           'meeting': {'type': 'boolean', 'description': 'True marks the card as coming from a meeting on the calendar (shown with a badge, filterable).'}}, ['title']),
+           'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'}}, ['title']),
      _tool_create_card),
     ('update_card', "Update a card's fields, move it to another column, and/or reorder it. "
                     "Order is one global value per card. Moving with only 'column' keeps the card's order "
@@ -280,7 +280,7 @@ TOOLS = [
      _obj({'id': _STR, 'title': _STR, 'description': _STR, 'column': dict(_STR, description='Destination column id, or "done" for the current done column.'),
            'position': {'type': 'integer', 'description': 'Index among the destination column\'s other cards (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': _STR, 'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
-           'meeting': {'type': 'boolean', 'description': 'True marks the card as coming from a meeting on the calendar (shown with a badge, filterable).'}}, ['id']),
+           'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'}}, ['id']),
      _tool_update_card),
     ('get_card_history', "A card's column-change history, oldest first (from/to column ids, UTC timestamp, "
                          "source), plus created_at, started_at, completed_at and column_since. started_at is the first move to another "

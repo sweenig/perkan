@@ -203,7 +203,7 @@
     const meeting = el('input');
     meeting.type = 'checkbox';
     meeting.checked = !!card.meeting;
-    meetingLabel.append(meeting, document.createTextNode('From a meeting on the calendar'));
+    meetingLabel.append(meeting, document.createTextNode('Is a meeting on the calendar'));
     side.appendChild(meetingLabel);
 
     grid.append(main, side);
