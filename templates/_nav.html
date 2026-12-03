@@ -1,0 +1,17 @@
+{# AI-assisted tools generated or optimized code for the Perkan page navigation flyout; human developers reviewed, tested, and validated it for security and reproducibility. #}
+{# Included at the left of every page header after `{% set view = ... %}`. The button shows the current page; the flyout lists the five pages. #}
+{% set pages = [('board', '/', '🎯', 'Board'), ('list', '/list', '📋', 'List'), ('sprints', '/sprints', '🏃', 'Sprints'), ('burnup', '/burnup', '📈', 'Burn-up'), ('projectsummary', '/projectsummary', '📊', 'Projects')] %}
+{% set current = {'settings': ('⚙️', 'Settings'), 'card': ('🗂️', 'Card')} %}
+<div class="menu nav-menu" id="navMenu">
+  <button type="button" id="navBtn" class="menu-btn nav-btn" aria-haspopup="true" aria-expanded="false" aria-controls="navFlyout" title="Go to another page" aria-label="Page navigation">
+    {%- for key, href, icon, label in pages if key == view %}<span class="mi-icon">{{ icon }}</span><span class="nav-current">{{ label }}</span>{% endfor -%}
+    {%- if view in current %}<span class="mi-icon">{{ current[view][0] }}</span><span class="nav-current">{{ current[view][1] }}</span>{% endif -%}
+    <span class="nav-caret" aria-hidden="true">▾</span></button>
+  <div class="menu-flyout" id="navFlyout">
+    <div class="menu-panel" role="menu">
+      {%- for key, href, icon, label in pages %}
+      <a href="{{ href }}" class="menu-item{% if view == key %} active{% endif %}"{% if view == key %} aria-current="page"{% endif %} role="menuitem"><span class="mi-icon">{{ icon }}</span><span class="mi-text">{{ label }}</span></a>
+      {%- endfor %}
+    </div>
+  </div>
+</div>

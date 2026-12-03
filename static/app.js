@@ -906,7 +906,7 @@ if(document.getElementById('board')){
   });
 }
 
-// The header switch "Full Description": on while cards are shown in full, off while they are truncated.
+// The header switch "Description": on while cards are shown in full, off while they are truncated.
 function setTruncateBtnLabel(){
   const btn = document.getElementById('truncateBtn');
   const icon = btn && btn.querySelector('.mi-icon');

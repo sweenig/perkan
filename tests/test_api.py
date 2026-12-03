@@ -1943,8 +1943,7 @@ class PageTests(Base):
         self.assertIn(b"openCardDialog('top')", js)
         self.assertIn(b"openCardDialog('bottom')", js)
 
-    def test_every_page_has_the_flyout_menu_with_views_filters_and_settings(self):
-        views = (b'href="/"', b'href="/list"', b'href="/sprints"', b'href="/burnup"', b'href="/projectsummary"')
+    def test_every_page_has_the_flyout_menu_with_filters_and_settings(self):
         items = {'/': (b'sprintOnlyBtn', b'showMeetingsBtn', b'showRegularBtn', b'truncateBtn'),
                  '/list': (b'truncateBtn',),
                  '/sprints': (b'showClosedBtn', b'showDoneBtn', b'showMeetingsBtn', b'showRegularBtn'),
@@ -1956,17 +1955,36 @@ class PageTests(Base):
             self.assertIn(b'id="menuBtn"', head, url)
             self.assertIn(b'/static/menu.js', head, url)
             self.assertNotIn(b'view-switcher', head, url)
-            for v in views:
-                self.assertIn(v, head, url)
             self.assertIn(b'id="settingsBtn"', head, url)
+            # the page links are not in the right-hand flyout any more
+            right = head.split(b'id="menuBtn"')[1]
+            for href in (b'href="/"', b'href="/list"', b'href="/sprints"', b'href="/burnup"', b'href="/projectsummary"'):
+                self.assertNotIn(href, right, url)
             for ident in every:
                 self.assertEqual(b'id="%s"' % ident in head, ident in wanted, (url, ident))
         self.assertEqual(self.c.get('/static/menu.js').status_code, 200)
 
+    def test_every_page_has_the_page_navigation_button_on_the_left(self):
+        labels = {'/': 'Board', '/list': 'List', '/sprints': 'Sprints', '/burnup': 'Burn-up',
+                  '/projectsummary': 'Projects', '/settings': 'Settings', '/card/x': 'Card'}
+        hrefs = ('href="/"', 'href="/list"', 'href="/sprints"', 'href="/burnup"', 'href="/projectsummary"')
+        for url, label in labels.items():
+            head = self.c.get(url).data.decode().split('</header>')[0]
+            nav = head[head.index('id="navMenu"'):head.index('id="mainMenu"')]
+            self.assertLess(head.index('id="navBtn"'), head.index('id="menuBtn"'), url)
+            self.assertIn('<span class="nav-current">%s</span>' % label, nav, url)
+            for href in hrefs:
+                self.assertEqual(nav.count(href), 1, (url, href))
+            self.assertEqual(nav.count('role="menuitem"'), 5, url)
+            active = nav.count('menu-item active')
+            self.assertEqual(active, 0 if label in ('Settings', 'Card') else 1, url)
+            if active:
+                self.assertRegex(nav, r'menu-item active"[^>]*aria-current="page"[^>]*><span class="mi-icon">[^<]*</span><span class="mi-text">%s</span>' % label)
+
     def test_menu_filters_are_labelled_switches_on_the_right(self):
         # Behaviour (what on and off do) is tested in jsdom, tests/js/sprints.test.js; this checks the rendered markup.
         board = self.c.get('/').data.decode()
-        for label in ('All Sprints', 'Meeting cards', 'Non-Meeting cards', 'Full Description'):
+        for label in ('All Sprints', 'Meeting cards', 'Non-Meeting cards', 'Description'):
             self.assertIn('<span class="mi-text">%s</span><span class="mi-track"' % label, board)
         self.assertEqual(board.count('menu-switch'), 4)
         self.assertEqual(board.count('role="menuitemcheckbox"'), 4)
@@ -1974,7 +1992,7 @@ class PageTests(Base):
         sprints = self.c.get('/sprints').data.decode()
         for label in ('Closed sprints', 'Done cards', 'Meeting cards', 'Non-Meeting cards'):
             self.assertIn('<span class="mi-text">%s</span>' % label, sprints)
-        self.assertIn('Full Description', self.c.get('/list').data.decode())
+        self.assertIn('Description', self.c.get('/list').data.decode())
         css = self.c.get('/static/style.css').data
         self.assertIn(b'.menu-switch.on .mi-track::after{transform:translateX(', css)
 

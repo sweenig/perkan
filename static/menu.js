@@ -1,17 +1,24 @@
 // AI-assisted tools generated or optimized code for the Perkan header flyout menu; human developers reviewed, tested, and validated it for security and reproducibility.
-// The header flyout: opens on hover, or on click/Enter for touch and keyboard; closes on Escape or a click outside.
+// The header flyouts (page navigation on the left, filters and Settings on the right): open on hover, or on click/Enter for touch and keyboard; closes on Escape or a click outside.
 // Loaded before the page scripts, which use setMenuToggle/syncTruncateMenu to set their switch items.
 (function () {
-  const menu = document.getElementById('mainMenu');
-  const btn = document.getElementById('menuBtn');
-  if (!menu || !btn) return;
-  const setOpen = (open) => {
+  const menus = Array.from(document.querySelectorAll('.menu'));
+  if (!menus.length) return;
+  const btnOf = (menu) => menu.querySelector('.menu-btn');
+  const setOpen = (menu, open) => {
     menu.classList.toggle('open', open);
-    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btnOf(menu).setAttribute('aria-expanded', open ? 'true' : 'false');
   };
-  btn.addEventListener('click', () => setOpen(!menu.classList.contains('open')));
-  document.addEventListener('click', (e) => { if (!menu.contains(e.target)) setOpen(false); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setOpen(false); btn.blur(); } });
+  menus.forEach((menu) => {
+    btnOf(menu).addEventListener('click', () => {
+      menus.forEach((other) => { if (other !== menu) setOpen(other, false); });
+      setOpen(menu, !menu.classList.contains('open'));
+    });
+  });
+  document.addEventListener('click', (e) => { menus.forEach((m) => { if (!m.contains(e.target)) setOpen(m, false); }); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') menus.forEach((m) => { setOpen(m, false); btnOf(m).blur(); });
+  });
 })();
 
 // A menu switch keeps its label; the track slides right when on (the thing is shown) and left when off (hidden).
@@ -23,7 +30,7 @@ function setMenuToggle(btn, on) {
   btn.title = label + (on ? ': on' : ': off');
 }
 
-// "Full Description" is on while cards are shown in full, so off while they are truncated.
+// "Description" is on while cards are shown in full, so off while they are truncated.
 function syncTruncateMenu(truncated) {
   setMenuToggle(document.getElementById('truncateBtn'), !truncated);
 }

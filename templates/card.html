@@ -11,7 +11,8 @@
   <body class="card-page-body">
     <header>
       <div class="header-top">
-        {% set view = 'card' %}{% include '_menu.html' %}
+        {% set view = 'card' %}{% include '_nav.html' %}
+        {% include '_menu.html' %}
       </div>
     </header>
     <main id="cardPage" class="card-page" data-card-id="{{ card_id }}" data-found="{{ 'true' if found else 'false' }}">
