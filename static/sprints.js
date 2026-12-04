@@ -274,7 +274,15 @@ function listFor(box, items, sprintId, closed) {
 function cardRow(card, closed) {
   const li = el('li', 'sp-card' + (isDone(card) ? ' sp-done' : ''));
   li.dataset.id = card.id;
-  li.append(el('span', 'sp-card-title', card.title));
+  const titleEl = el('span', 'sp-card-title');
+  if (card.meeting) {
+    const m = el('span', 'card-meeting', '📅');
+    m.title = 'This card is a meeting on the calendar';
+    m.setAttribute('aria-label', 'Meeting');
+    titleEl.append(m, ' ');
+  }
+  titleEl.append(card.title);
+  li.append(titleEl);
   (card.tags || []).forEach((t) => li.appendChild(el('span', 'tag-chip', t)));
   if (card.added_after_start) {
     const badge = el('span', 'sp-pill sp-added', '+ added mid-sprint');
