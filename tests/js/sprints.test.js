@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { openPage, sampleData } = require('./harness');
 
 const open = (url = '/sprints', data = sampleData()) => openPage('sprints', url, data);
-const titles = (page) => [...page.document.querySelectorAll('.sp-card-title')].map((e) => e.textContent);
+const titles = (page) => [...page.document.querySelectorAll('.sp-card-title')].map((e) => e.textContent.replace(/^📅 /, ''));   // the meeting badge is not part of the title
 const pill = (page, name) => page.document.querySelector(`.project-filter-pill[data-project="${name}"]`);
 
 test('project filter: ?project= is read on load and marks that pill', async () => {
@@ -127,5 +127,16 @@ test('switches: a saved off choice is applied on load', async () => {
   const page = await openPage('sprints', '/sprints', withMeeting(), { localStorage: { sprintsShowMeetings: 'false' } });
   assert.equal(sw(page, 'showMeetingsBtn').getAttribute('aria-checked'), 'false');
   assert.ok(!titles(page).includes('Standup'));
+  page.close();
+});
+
+test('a meeting card shows the calendar badge before its title, like the board; a regular card does not', async () => {
+  const data = sampleData();
+  data.cards[0].meeting = true;
+  const page = await open('/sprints', data);
+  const cards = [...page.document.querySelectorAll('.sp-card-title')];
+  assert.equal(cards[0].querySelector('.card-meeting').textContent, '📅');
+  assert.ok(cards[0].textContent.trim().endsWith('Alpha card'));
+  assert.equal(cards[1].querySelector('.card-meeting'), null);
   page.close();
 });

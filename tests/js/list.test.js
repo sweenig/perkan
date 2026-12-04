@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { openPage, sampleData } = require('./harness');
 
 const open = (url = '/list', data = sampleData()) => openPage('list', url, data);
-const titles = (page) => [...page.document.querySelectorAll('.list-cell-title .list-cell-content')].map((e) => e.textContent);
+const titles = (page) => [...page.document.querySelectorAll('.list-cell-title .list-cell-content')].map((e) => e.textContent.replace(/^📅 /, ''));   // the meeting badge is not part of the title
 const pill = (page, name) => page.document.querySelector(`.project-filter-pill[data-project="${name}"]`);
 
 test('project filter: ?project= is read on load, marks that pill and filters the cards', async () => {
@@ -86,3 +86,14 @@ for (const [why, makeBusy] of Object.entries(busy)) {
     page.close();
   });
 }
+
+test('a meeting card shows the calendar badge before its title, like the board; a regular card does not', async () => {
+  const data = sampleData();
+  data.cards[0].meeting = true;
+  const page = await open('/list', data);
+  const cells = [...page.document.querySelectorAll('.list-cell-title .list-cell-content')];
+  assert.equal(cells[0].querySelector('.card-meeting').textContent, '📅');
+  assert.ok(cells[0].textContent.trim().endsWith('Alpha card'));
+  assert.equal(cells[1].querySelector('.card-meeting'), null);
+  page.close();
+});
