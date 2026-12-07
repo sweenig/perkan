@@ -179,6 +179,14 @@ async function showProject() {
   $('buProjTotal').textContent = d.first
     ? `${fmtMinutesBoth(d.total_minutes)} worked across ${d.cards.length} cards, ${fmtDate(d.first, { month: 'short', day: 'numeric', year: 'numeric' })} to ${fmtDate(d.last, { month: 'short', day: 'numeric', year: 'numeric' })}.`
     : `No time worked on ${d.project} yet (${d.cards.length} cards).`;
+  // estimate accuracy: only cards that have the estimate and some worked time count; the others are left out
+  const est = (t, name) => (t.cards
+    ? `${name}: ${fmtMinutes(t.estimated_minutes)} estimated, ${fmtMinutes(t.worked_minutes)} worked, ${t.ratio}\u00D7 over ${t.cards} ${t.cards === 1 ? 'card' : 'cards'}`
+    : `${name}: no estimated card has worked time yet`);
+  const e = d.estimates || {};
+  $('buProjEstimates').textContent = e.original
+    ? `${est(e.original, 'Original estimate')}. ${est(e.final, 'Final estimate')}. (1\u00D7 = on target; above 1\u00D7 it took longer. Cards without the estimate are left out.)`
+    : '';
   if (d.buckets.length) {
     const axis = hourAxis(Math.max(0, ...d.buckets.map((b) => b.minutes)));
     projBars = new Chart($('buProjBars'), {
@@ -236,11 +244,13 @@ async function showProject() {
 const PROJ_COLS = [
   { key: 'title', label: 'Card', text: true, value: (c) => c.title },
   { key: 'column', label: 'Status', text: true, value: (c) => c.column },
+  { key: 'original', label: 'Original est.', value: (c) => c.original_estimate },
+  { key: 'final', label: 'Final est.', value: (c) => c.final_estimate },
   { key: 'minutes', label: 'Work minutes', value: (c) => c.minutes },
   { key: 'hours', label: 'Work hours', value: (c) => c.minutes },
   { key: 'completed', label: 'Completed', value: (c) => c.completed_at },
 ];
-const NUM_FROM = 2;       // from Work minutes on, the columns are numbers/dates and align right
+const NUM_FROM = 2;       // from Original est. on, the columns are numbers/dates and align right
 let projCards = [], projSprints = [], projSort = { key: 'completed', dir: 'desc' };
 const collapsedSprints = new Set();      // sprint ids (or 'none') whose cards are folded away; kept while the page is open
 
@@ -300,7 +310,8 @@ function renderProjTable() {
     if (open) {
       sortedCards(g.cards).forEach((c) => {
         const row = el('tr');
-        [c.title, c.column, c.minutes === null ? 'unknown' : c.minutes.toLocaleString(),
+        const mins = (v) => (v === null || v === undefined ? '' : v.toLocaleString());
+        [c.title, c.column, mins(c.original_estimate), mins(c.final_estimate), c.minutes === null ? 'unknown' : c.minutes.toLocaleString(),
           c.minutes === null ? 'unknown' : (c.minutes / 60).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), done(c.completed_at)].forEach((cell, i) => {
           const td = el('td', i >= NUM_FROM ? 'num' : '');
           if (i === 0) {        // the card's own page
