@@ -2491,5 +2491,219 @@ class CardTagTests(Base):
         self.assertIn('tags: tags.value.split', card_js)
 
 
+class CardEstimateTests(Base):
+    def mcp_raw(self, name, **arguments):
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                       'params': {'name': name, 'arguments': arguments}})
+        return r.get_json()['result']
+
+    def call(self, name, **arguments):
+        result = self.mcp_raw(name, **arguments)
+        self.assertFalse(result['isError'], result)
+        return result.get('structuredContent')
+
+    def try_put(self, card_id, **body):
+        return self.c.put(f'/api/card/{card_id}', json=body)
+
+    def start_sprint_with(self, *card_ids):
+        with db.write() as conn:
+            sid = db.create_sprint(conn, '2999-01-01')
+            for cid in card_ids:
+                db.set_card_sprint(conn, cid, sid)
+            return sid
+
+    def start(self, sid):
+        with db.write() as conn:
+            db.start_sprint(conn, sid)
+
+    def test_cards_start_with_no_estimates(self):
+        card = self.get('/api/card/t1')
+        for key in ('original_estimate', 'final_estimate', 'estimate_source', 'estimate', 'original_locked'):
+            self.assertNotIn(key, card)
+
+    def test_backlog_card_takes_both_estimates_and_the_final_defaults_to_human(self):
+        card = self.put('t1', original_estimate=60, final_estimate=90)
+        self.assertEqual((card['original_estimate'], card['final_estimate'], card['estimate_source']), (60, 90, 'human'))
+        self.assertEqual(self.put('t1', original_estimate=45)['original_estimate'], 45)   # still editable
+        self.assertNotIn('original_locked', self.get('/api/card/t1'))
+
+    def test_working_figure_is_the_final_estimate_else_the_original(self):
+        self.assertEqual(self.put('t1', original_estimate=60)['estimate'], 60)
+        self.assertEqual(self.put('t1', final_estimate=90)['estimate'], 90)
+        card = self.put('t1', final_estimate=None)
+        self.assertEqual((card['estimate'], card['original_estimate']), (60, 60))
+        self.assertNotIn('final_estimate', card)
+        self.assertNotIn('estimate_source', card)
+        self.assertEqual(self.get('/api/cards')['cards'][0]['estimate'], 60)            # list_cards carries it too
+
+    def test_estimates_are_whole_non_negative_minutes(self):
+        for bad in (-1, 1.5, 'abc', True, '2.5'):
+            r = self.try_put('t1', original_estimate=bad)
+            self.assertEqual(r.status_code, 400, (bad, r.data))
+            r = self.try_put('t1', final_estimate=bad)
+            self.assertEqual(r.status_code, 400, (bad, r.data))
+        self.assertEqual(self.put('t1', original_estimate='30')['original_estimate'], 30)   # strings from clients
+        self.assertEqual(self.put('t1', original_estimate=0)['original_estimate'], 0)       # zero is an estimate
+        self.assertNotIn('original_estimate', self.put('t1', original_estimate=''))         # empty clears
+        self.assertEqual(self.try_put('t1', final_estimate=5, estimate_source='robot').status_code, 400)
+        self.assertEqual(self.try_put('t1', estimate_source='laya').status_code, 400)       # no final to attribute
+
+    def test_estimate_source_is_stored_with_the_final_estimate(self):
+        card = self.put('t1', final_estimate=30, estimate_source='laya')
+        self.assertEqual(card['estimate_source'], 'laya')
+        card = self.put('t1', estimate_source='human')                                      # change who set it
+        self.assertEqual((card['final_estimate'], card['estimate_source']), (30, 'human'))
+        self.assertEqual(self.put('t1', title='renamed')['estimate_source'], 'human')       # other edits keep it
+        self.assertEqual(self.put('t1', final_estimate=40)['estimate_source'], 'human')     # a new value without a source
+
+    def test_planned_sprint_card_is_still_editable(self):
+        sid = self.start_sprint_with('t1')
+        self.assertEqual(self.put('t1', original_estimate=60)['original_estimate'], 60)
+        self.assertEqual(self.put('t1', original_estimate=80)['original_estimate'], 80)
+        self.assertNotIn('original_locked', self.get('/api/card/t1'))
+        self.assertTrue(sid)
+
+    def test_starting_the_sprint_locks_every_card_in_it(self):
+        sid = self.start_sprint_with('t1', 't2')
+        self.put('t1', original_estimate=60)
+        self.start(sid)
+        for cid in ('t1', 't2'):
+            self.assertTrue(self.get(f'/api/card/{cid}')['original_locked'], cid)
+        self.assertFalse(self.get('/api/card/t3').get('original_locked'))                  # not in the sprint
+        r = self.try_put('t1', original_estimate=90)
+        self.assertEqual(r.status_code, 409, r.data)
+        self.assertIn('locked', r.get_json()['error'])
+        r = self.try_put('t2', original_estimate=15)                                        # locked while still empty
+        self.assertEqual(r.status_code, 409, r.data)
+        self.assertEqual(self.get('/api/card/t1')['original_estimate'], 60)
+
+    def test_adding_a_card_to_the_active_sprint_locks_it_even_after_it_leaves(self):
+        sid = self.start_sprint_with()
+        self.start(sid)
+        self.put('t1', original_estimate=60)
+        self.put('t1', sprint='active')
+        self.assertTrue(self.get('/api/card/t1')['original_locked'])
+        self.assertEqual(self.try_put('t1', original_estimate=70).status_code, 409)
+        self.put('t1', sprint='backlog')                                                    # moved out afterwards
+        card = self.get('/api/card/t1')
+        self.assertNotIn('sprint', card)
+        self.assertTrue(card['original_locked'])
+        self.assertEqual(self.try_put('t1', original_estimate=70).status_code, 409)
+        self.assertEqual(self.try_put('t1', original_estimate=None).status_code, 409)       # clearing is a change too
+        self.assertEqual(self.get('/api/card/t1')['original_estimate'], 60)
+
+    def test_a_locked_original_survives_the_sprint_closing(self):
+        sid = self.start_sprint_with('t1')
+        self.put('t1', original_estimate=60)
+        self.start(sid)
+        with db.write() as conn:
+            db.complete_sprint(conn, sid, unfinished='backlog')
+        self.assertEqual(self.try_put('t1', original_estimate=5).status_code, 409)
+
+    def test_final_estimate_stays_editable_when_the_original_is_locked(self):
+        sid = self.start_sprint_with('t1')
+        self.start(sid)
+        self.assertEqual(self.put('t1', final_estimate=120)['final_estimate'], 120)
+        self.assertEqual(self.put('t1', final_estimate=30, estimate_source='laya')['estimate_source'], 'laya')
+
+    def test_resending_the_unchanged_original_on_a_locked_card_is_fine(self):
+        sid = self.start_sprint_with('t1')
+        self.put('t1', original_estimate=60)
+        self.start(sid)
+        self.assertEqual(self.put('t1', original_estimate=60, title='same')['title'], 'same')   # what the pages send
+
+    def test_create_card_takes_estimates_and_locks_in_the_active_sprint(self):
+        card = self.post(title='new', original_estimate=45, final_estimate=60)
+        self.assertEqual((card['original_estimate'], card['final_estimate']), (45, 60))
+        self.assertNotIn('original_locked', card)
+        self.assertEqual(self.c.post('/api/card', json={'title': 'bad', 'original_estimate': -5}).status_code, 400)
+        self.start(self.start_sprint_with())
+        card = self.post(title='in sprint', sprint='active', original_estimate=20)
+        self.assertEqual(card['original_estimate'], 20)
+        self.assertTrue(card['original_locked'])
+
+    def test_change_sprint_and_original_in_one_call_applies_the_original_first(self):
+        self.start(self.start_sprint_with())
+        card = self.put('t1', sprint='active', original_estimate=25)
+        self.assertEqual(card['original_estimate'], 25)
+        self.assertTrue(card['original_locked'])
+
+    def test_board_carries_the_estimates(self):
+        self.put('t1', original_estimate=60, final_estimate=90)
+        board = self.get('/api/board')
+        card = next(c for col in board['columns'] for c in col['cards'] if c['id'] == 't1')
+        self.assertEqual((card['original_estimate'], card['final_estimate'], card['estimate']), (60, 90, 90))
+
+    def test_estimates_and_lock_survive_export_import_and_merge(self):
+        sid = self.start_sprint_with('t1')
+        self.put('t1', original_estimate=60, final_estimate=30, estimate_source='laya')
+        self.start(sid)
+        exported = self.c.get('/api/board/export').data
+        t1 = [c for col in json.loads(exported)['columns'] for c in col['cards'] if c['id'] == 't1'][0]
+        self.assertEqual((t1['original_estimate'], t1['final_estimate'], t1['estimate_source'], t1['original_locked']),
+                         (60, 30, 'laya', True))
+        with db.write() as conn:
+            conn.execute("UPDATE cards SET original_estimate = NULL, final_estimate = NULL, estimate_source = NULL, "
+                         "original_locked = 0 WHERE id = 't1'")
+        for mode in ('replace', 'merge'):
+            r = self.c.post('/api/board/import', data={'file': (io.BytesIO(exported), 'f.json'), 'mode': mode},
+                            content_type='multipart/form-data')
+            self.assertEqual(r.status_code, 200, r.data)
+            card = self.get('/api/card/t1')
+            self.assertEqual((card['original_estimate'], card['final_estimate'], card['estimate_source'],
+                              card['original_locked']), (60, 30, 'laya', True), mode)
+
+    def test_mcp_tools_carry_estimates_and_report_the_lock(self):
+        tools = {t['name']: t for t in self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+                 .get_json()['result']['tools']}
+        for name in ('create_card', 'update_card'):
+            props = tools[name]['inputSchema']['properties']
+            for key in ('original_estimate', 'final_estimate', 'estimate_source'):
+                self.assertIn(key, props, (name, key))
+        for name in ('get_board', 'list_cards', 'create_card', 'update_card'):
+            self.assertIn('estimate', tools[name]['description'], name)
+        card = self.call('create_card', title='via mcp', original_estimate=30)
+        self.assertEqual(self.call('update_card', id=card['id'], final_estimate=45)['estimate'], 45)
+        self.start(self.start_sprint_with(card['id']))
+        result = self.mcp_raw('update_card', id=card['id'], original_estimate=99)
+        self.assertTrue(result['isError'], result)
+        self.assertIn('locked', json.dumps(result))
+        self.assertEqual(self.call('list_cards', query='via mcp')['cards'][0]['original_estimate'], 30)
+
+    def test_v18_database_gains_the_estimate_columns_and_keeps_its_cards(self):
+        import sqlite3
+        import subprocess
+        d = tempfile.mkdtemp(prefix='perkan-v18-')
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        prefix = "import os; os.environ['PERKAN_DATA_DIR']=%r; import sys; sys.path.insert(0,%r); import app, db, json\n" % (d, root)
+        subprocess.run([sys.executable, '-c', prefix + "c=app.app.test_client(); c.post('/api/card', json={'title': 'old card'})"],
+                       check=True)
+        conn = sqlite3.connect(os.path.join(d, 'perkan.db'))
+        for col in ('original_estimate', 'final_estimate', 'estimate_source', 'original_locked'):
+            conn.execute('ALTER TABLE cards DROP COLUMN %s' % col)                  # added in v19
+        conn.execute('PRAGMA user_version = 18')
+        conn.commit()
+        conn.close()
+        out = subprocess.run([sys.executable, '-c', prefix + "c=app.app.test_client()\n"
+                              "print(json.dumps([[x['title'], sorted(k for k in x if 'estimate' in k or 'locked' in k)] "
+                              "for x in c.get('/api/cards').get_json()['cards']]))\n"
+                              "print(db._connect().execute('PRAGMA user_version').fetchone()[0])\n"
+                              "r=c.put('/api/card/' + c.get('/api/cards').get_json()['cards'][0]['id'], json={'original_estimate': 15})\n"
+                              "print(r.status_code, r.get_json()['original_estimate'])"],
+                             capture_output=True, text=True, check=True).stdout.split('\n')
+        self.assertEqual(json.loads(out[0]), [['old card', []]])                    # card kept, no estimates
+        self.assertEqual(out[1], str(db.SCHEMA_VERSION))
+        self.assertEqual(out[2], '200 15')                                           # and the new columns work
+
+    def test_pages_show_and_edit_both_estimates(self):
+        app_js = self.c.get('/static/app.js').data.decode()
+        for needle in ('id="editCardOriginalEstimate"', 'id="editCardFinalEstimate"', 'origInput.disabled = !!card.original_locked',
+                       'body.original_estimate', 'body.final_estimate'):
+            self.assertIn(needle, app_js)
+        card_js = self.c.get('/static/card.js').data.decode()
+        for needle in ("'cpOriginalEstimate'", "'cpFinalEstimate'", 'orig.disabled = true', 'Locked:', 'body.original_estimate'):
+            self.assertIn(needle, card_js)
+
+
 if __name__ == '__main__':
     unittest.main()

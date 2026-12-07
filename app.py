@@ -31,6 +31,56 @@ DEFAULT_BOARD = {
 }
 
 
+ESTIMATE_SOURCES = ('human', 'laya')
+
+
+def _estimate_minutes(value):
+    """Whole non-negative minutes, or None for no estimate (None or ''). Raises ValueError otherwise."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
+        raise ValueError('estimates are whole minutes')
+    try:
+        minutes = int(str(value).strip()) if isinstance(value, str) else int(value)
+    except (TypeError, ValueError):
+        raise ValueError('estimates are whole minutes')
+    if minutes < 0:
+        raise ValueError('estimates cannot be negative')
+    return minutes
+
+
+def _apply_estimates(card, data):
+    """Copy original_estimate, final_estimate and estimate_source from a request into the card dict.
+
+    The original is refused (ValueError) when it would change on a locked card. The source follows the final
+    estimate: it is cleared with it, and defaults to 'human' when a new final estimate comes without one.
+    """
+    if 'original_estimate' in data:
+        new = _estimate_minutes(data['original_estimate'])
+        if new != card.get('original_estimate'):
+            if card.get('original_locked'):
+                raise ValueError('the original estimate is locked: the card has been in an active sprint')
+            if new is None:
+                card.pop('original_estimate', None)
+            else:
+                card['original_estimate'] = new
+    if 'estimate_source' in data and data['estimate_source'] not in (None, ''):
+        if data['estimate_source'] not in ESTIMATE_SOURCES:
+            raise ValueError('estimate_source must be human or laya')
+    if 'final_estimate' in data:
+        new = _estimate_minutes(data['final_estimate'])
+        if new is None:
+            card.pop('final_estimate', None)
+            card.pop('estimate_source', None)
+        else:
+            card['final_estimate'] = new
+            card['estimate_source'] = data.get('estimate_source') or 'human'
+    elif data.get('estimate_source') and 'final_estimate' in card:
+        card['estimate_source'] = data['estimate_source']
+    elif data.get('estimate_source'):
+        raise ValueError('estimate_source needs a final_estimate')
+
+
 def _sanitize_card(card):
     if not isinstance(card, dict):
         return None
@@ -42,6 +92,17 @@ def _sanitize_card(card):
     sanitized['tags'] = _clean_tags(card.get('tags'))
     if _truthy(card.get('meeting')):
         sanitized['meeting'] = True
+    for key in ('original_estimate', 'final_estimate'):
+        try:
+            minutes = _estimate_minutes(card.get(key))
+        except ValueError:
+            minutes = None
+        if minutes is not None:
+            sanitized[key] = minutes
+    if 'final_estimate' in sanitized:
+        sanitized['estimate_source'] = card.get('estimate_source') if card.get('estimate_source') in ESTIMATE_SOURCES else 'human'
+    if _truthy(card.get('original_locked')):
+        sanitized['original_locked'] = True
     project_name = (card.get('project') or '').strip()
     if project_name:
         sanitized['project'] = project_name
@@ -508,6 +569,10 @@ def create_card():
         }
         if meeting:
             card['meeting'] = True
+        try:
+            _apply_estimates(card, data)
+        except ValueError as err:
+            return jsonify({'error': str(err)}), 400
         if assignee:
             card['assignee'] = assignee
         project_details = None
@@ -603,6 +668,10 @@ def update_card(card_id):
                 card_obj['meeting'] = True
             else:
                 card_obj.pop('meeting', None)
+        try:
+            _apply_estimates(card_obj, data)
+        except ValueError as err:
+            return jsonify({'error': str(err)}), 400 if 'locked' not in str(err) else 409
         if card_obj.get('project'):
             project_details = _find_project(conn, card_obj['project'])
             if project_details and project_details.get('color'):

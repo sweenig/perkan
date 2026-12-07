@@ -965,6 +965,12 @@ cardEditModal.innerHTML = `
       <input id="editCardAssignee" class="modal-input" placeholder="Assignee (optional)" />
       <label>Tags:</label>
       <input id="editCardTags" class="modal-input" placeholder="Tags, separated by commas (optional)" />
+      <label>Original estimate (minutes):</label>
+      <input id="editCardOriginalEstimate" class="modal-input" type="number" min="0" step="1" placeholder="Minutes (optional)" />
+      <small id="editCardOriginalHint" class="link-hint" style="display:none">Locked: the card has been in an active sprint.</small>
+      <label>Final estimate (minutes):</label>
+      <input id="editCardFinalEstimate" class="modal-input" type="number" min="0" step="1" placeholder="Minutes (optional)" />
+      <small id="editCardFinalHint" class="link-hint" style="display:none"></small>
       <label class="meeting-check"><input type="checkbox" id="editCardMeeting" /> Is a meeting on the calendar</label>
       <label>Description:</label>
       <textarea id="editCardDesc" placeholder="Description (optional)"></textarea>
@@ -1186,6 +1192,18 @@ async function openCardEditModal(card, isNew = false){
   document.getElementById('editCardDesc').value = card.description || '';
   document.getElementById('editCardAssignee').value = card.assignee || '';
   document.getElementById('editCardMeeting').checked = !!card.meeting;
+  const origInput = document.getElementById('editCardOriginalEstimate');
+  origInput.value = card.original_estimate == null ? '' : card.original_estimate;
+  origInput.disabled = !!card.original_locked;
+  origInput.dataset.initial = origInput.value;
+  document.getElementById('editCardOriginalHint').style.display = card.original_locked ? '' : 'none';
+  const finInput = document.getElementById('editCardFinalEstimate');
+  finInput.value = card.final_estimate == null ? '' : card.final_estimate;
+  finInput.dataset.initial = finInput.value;
+  const finHint = document.getElementById('editCardFinalHint');
+  finHint.textContent = card.final_estimate != null ? 'Set by ' + (card.estimate_source || 'human') + '.'
+    : (card.original_estimate != null ? 'Not set: the original estimate is the working figure.' : '');
+  finHint.style.display = finHint.textContent ? '' : 'none';
   document.getElementById('editCardTags').value = (card.tags || []).join(', ');
   const editProjectInput = document.getElementById('editCardProject');
   populateProjectInput(editProjectInput, card.project || '');
@@ -1312,9 +1330,19 @@ document.getElementById('editCardSaveBtn').addEventListener('click', async ()=>{
   if(!title) return alert('title required');
   const links = collectLinkRows();
   const project = document.getElementById('editCardProject').value;
+  const body = {title, description, links, project, assignee, tags: parseTagsInput(document.getElementById('editCardTags').value), meeting: document.getElementById('editCardMeeting').checked};
+  const origInput = document.getElementById('editCardOriginalEstimate');
+  const finInput = document.getElementById('editCardFinalEstimate');
+  const minutes = input => input.value.trim() === '' ? null : Number(input.value);
+  if(!origInput.disabled && origInput.value !== origInput.dataset.initial) body.original_estimate = minutes(origInput);
+  if(finInput.value !== finInput.dataset.initial) body.final_estimate = minutes(finInput);
   try {
-    const res = await fetch('/api/card/' + cardId, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({title, description, links, project, assignee, tags: parseTagsInput(document.getElementById('editCardTags').value), meeting: document.getElementById('editCardMeeting').checked})});
-    if(!res.ok) throw new Error('Failed to save card');
+    const res = await fetch('/api/card/' + cardId, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!res.ok) {
+      let why = 'Failed to save card';
+      try { why = (await res.json()).error || why; } catch(e) { /* keep the generic text */ }
+      throw new Error(why);
+    }
     closeCardEditModal();
     render();
   } catch(err) {
