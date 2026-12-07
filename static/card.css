@@ -29,6 +29,7 @@
 .card-page input[type=text],.card-page input[type=url],.card-page select,.card-page textarea{width:100%;box-sizing:border-box;padding:8px 10px;background:#0f0f18;color:#e6e8ee;border:1px solid #2a2a3a;border-radius:6px;font:inherit}
 .card-page textarea{resize:vertical}
 #cpDesc{height:400px;min-height:400px}
+.card-page-hint{display:block;margin-top:4px;font-size:12px;color:#9aa0b4}
 .card-page-meeting{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:14px;color:#e6e8ee}
 .card-page-links-row{display:flex;gap:6px;margin-bottom:6px}
 .card-page-links-row input{flex:1;min-width:0}

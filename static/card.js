@@ -199,6 +199,28 @@
     tags.value = (card.tags || []).join(', ');
     side.appendChild(field('Tags', tags, 'cpTags'));
 
+    const minutesInput = (value) => {
+      const i = el('input');
+      i.type = 'number';
+      i.min = '0';
+      i.step = '1';
+      i.value = value == null ? '' : String(value);
+      return i;
+    };
+    const orig = minutesInput(card.original_estimate);
+    const origField = field('Original estimate (minutes)', orig, 'cpOriginalEstimate');
+    if (card.original_locked) {
+      orig.disabled = true;
+      origField.appendChild(el('small', 'card-page-hint', 'Locked: the card has been in an active sprint.'));
+    }
+    const fin = minutesInput(card.final_estimate);
+    const finField = field('Final estimate (minutes)', fin, 'cpFinalEstimate');
+    const finHint = card.final_estimate != null
+      ? 'Set by ' + (card.estimate_source || 'human') + '.'
+      : (card.original_estimate != null ? 'Not set: the original estimate is the working figure.' : '');
+    if (finHint) finField.appendChild(el('small', 'card-page-hint', finHint));
+    side.append(origField, finField);
+
     const meetingLabel = el('label', 'card-page-meeting');
     const meeting = el('input');
     meeting.type = 'checkbox';
@@ -228,6 +250,9 @@
         assignee: assignee.value.trim(), meeting: meeting.checked, links,
         tags: tags.value.split(',').map((t) => t.trim()).filter(Boolean),
       };
+      const minutes = (input) => (input.value.trim() === '' ? null : Number(input.value));
+      if (!card.original_locked) body.original_estimate = minutes(orig);
+      if (minutes(fin) !== (card.final_estimate == null ? null : card.final_estimate)) body.final_estimate = minutes(fin);
       if (colSel.value !== card.column) body.column = colSel.value;
       if (sprintSel.value !== (card.sprint || 'backlog')) body.sprint = sprintSel.value;
       save.disabled = true;

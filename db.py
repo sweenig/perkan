@@ -25,7 +25,7 @@ DATA_DIR = os.environ.get('PERKAN_DATA_DIR') or os.path.join(os.path.dirname(__f
 DB_FILE = os.path.join(DATA_DIR, 'perkan.db')
 LEGACY_JSON = os.path.join(DATA_DIR, 'kanban.json')
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 ORDER_STEP = 1_000_000.0
 MIN_GAP = 1e-3   # below this, neighbouring order values are renumbered to make room
 
@@ -75,7 +75,11 @@ CREATE TABLE IF NOT EXISTS cards (
     ord         REAL NOT NULL,
     created_at  TEXT,
     sprint_id   TEXT REFERENCES sprints(id) ON DELETE SET NULL,
-    meeting     INTEGER NOT NULL DEFAULT 0
+    meeting     INTEGER NOT NULL DEFAULT 0,
+    original_estimate INTEGER,
+    final_estimate    INTEGER,
+    estimate_source   TEXT,
+    original_locked   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_cards_column_ord ON cards(column_id, ord);
 CREATE INDEX IF NOT EXISTS idx_cards_ord ON cards(ord);
@@ -210,6 +214,16 @@ def card_from_row(row, links, dates=None, tags=None):
         card['sprint'] = row['sprint_id']
     if row['meeting']:
         card['meeting'] = True
+    if row['original_estimate'] is not None:
+        card['original_estimate'] = row['original_estimate']
+    if row['final_estimate'] is not None:
+        card['final_estimate'] = row['final_estimate']
+        card['estimate_source'] = row['estimate_source'] or 'human'
+    working = row['final_estimate'] if row['final_estimate'] is not None else row['original_estimate']
+    if working is not None:
+        card['estimate'] = working   # the working figure: the final estimate, else the original
+    if row['original_locked']:
+        card['original_locked'] = True
     created = row['created_at']
     started, completed, since = (dates or {}).get(row['id'], (None, None, None))
     created = created or (dates or {}).get((row['id'], 'created'))
@@ -396,11 +410,15 @@ def get_card(conn, card_id):
 
 def insert_card(conn, column_id, card):
     conn.execute(
-        'INSERT INTO cards (id, column_id, title, description, project, assignee, color, ord, created_at, sprint_id, meeting) '
-        'VALUES (?,?,?,?,?,?,?,?,?, (SELECT id FROM sprints WHERE id = ?), ?)',   # unknown sprint ids become backlog
+        'INSERT INTO cards (id, column_id, title, description, project, assignee, color, ord, created_at, sprint_id, meeting, '
+        'original_estimate, final_estimate, estimate_source, original_locked) '
+        'VALUES (?,?,?,?,?,?,?,?,?, (SELECT id FROM sprints WHERE id = ?), ?, ?,?,?,?)',   # unknown sprint ids become backlog
         (card['id'], column_id, card['title'], card.get('description', ''),
          card.get('project'), card.get('assignee'), card['color'], float(card['order']),
-         card.get('created_at'), card.get('sprint'), 1 if card.get('meeting') else 0))
+         card.get('created_at'), card.get('sprint'), 1 if card.get('meeting') else 0,
+         card.get('original_estimate'), card.get('final_estimate'),
+         (card.get('estimate_source') or 'human') if card.get('final_estimate') is not None else None,
+         1 if card.get('original_locked') else 0))
     set_links(conn, card['id'], card.get('links') or [])
     set_tags(conn, card['id'], card.get('tags') or [])
 
@@ -408,9 +426,12 @@ def insert_card(conn, column_id, card):
 def update_card_row(conn, card, column_id=None):
     conn.execute(
         'UPDATE cards SET title=?, description=?, project=?, assignee=?, color=?, ord=?, meeting=?, '
-        'column_id=COALESCE(?, column_id) WHERE id=?',
+        'original_estimate=?, final_estimate=?, estimate_source=?, column_id=COALESCE(?, column_id) WHERE id=?',
         (card['title'], card.get('description', ''), card.get('project'), card.get('assignee'),
-         card['color'], float(card['order']), 1 if card.get('meeting') else 0, column_id, card['id']))
+         card['color'], float(card['order']), 1 if card.get('meeting') else 0,
+         card.get('original_estimate'), card.get('final_estimate'),
+         (card.get('estimate_source') or 'human') if card.get('final_estimate') is not None else None,
+         column_id, card['id']))
     set_links(conn, card['id'], card.get('links') or [])
     set_tags(conn, card['id'], card.get('tags') or [])
 
@@ -1529,6 +1550,8 @@ def start_sprint(conn, sprint_id, start_date=None):
         raise SprintError('start_date is after end_date')
     conn.execute("UPDATE sprints SET state = 'active', start_date = ?, started_at = ? WHERE id = ?",
                  (start, now_iso(), sprint_id))
+    # starting the sprint locks the original estimate of every card in it
+    conn.execute('UPDATE cards SET original_locked = 1 WHERE sprint_id = ?', (sprint_id,))
 
 
 def set_card_sprint(conn, card_id, sprint_id, source='api', allow_closed=False):
@@ -1547,6 +1570,9 @@ def set_card_sprint(conn, card_id, sprint_id, source='api', allow_closed=False):
     conn.execute('UPDATE cards SET sprint_id = ? WHERE id = ?', (sprint_id, card_id))
     conn.execute('INSERT INTO card_sprint_history (card_id, from_sprint, to_sprint, at, source) VALUES (?,?,?,?,?)',
                  (card_id, row['sprint_id'], sprint_id, now_iso(), source))
+    if sprint_id is not None and target['state'] == 'active':
+        # a card in the active sprint can no longer change its original estimate, now or after it leaves
+        conn.execute('UPDATE cards SET original_locked = 1 WHERE id = ?', (card_id,))
     return True
 
 
@@ -1866,6 +1892,18 @@ def _migrate_17_to_18(conn):
     logger.info('Migrated schema v17 -> v18: added card_tags')
 
 
+def _migrate_18_to_19(conn):
+    """v19 adds cards.original_estimate, final_estimate (whole minutes), estimate_source (human or laya, for the
+    final estimate) and original_locked (set once the card is in an active sprint). Existing cards start with no
+    estimate and unlocked."""
+    have = {r['name'] for r in conn.execute('PRAGMA table_info(cards)')}
+    for col, ddl in (('original_estimate', 'INTEGER'), ('final_estimate', 'INTEGER'), ('estimate_source', 'TEXT'),
+                     ('original_locked', 'INTEGER NOT NULL DEFAULT 0')):
+        if col not in have:
+            conn.execute('ALTER TABLE cards ADD COLUMN %s %s' % (col, ddl))
+    logger.info('Migrated schema v18 -> v19: added the card estimate columns')
+
+
 def _backup_before_migration(from_version):
     """Copy the database to perkan.db.before-v<from_version>-<utc> (next to it) before a migration changes it.
 
@@ -1909,7 +1947,7 @@ def init(normalize, default_board):
         version = conn.execute('PRAGMA user_version').fetchone()[0]
         if version >= SCHEMA_VERSION:
             return
-        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17):
+        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
             _backup_before_migration(version)
             if version == 1:
                 _migrate_1_to_2(conn)
@@ -1943,7 +1981,9 @@ def init(normalize, default_board):
                 _migrate_15_to_16(conn)
             if version <= 16:
                 _migrate_16_to_17(conn)
-            _migrate_17_to_18(conn)
+            if version <= 17:
+                _migrate_17_to_18(conn)
+            _migrate_18_to_19(conn)
         else:
             if os.path.exists(LEGACY_JSON):
                 with open(LEGACY_JSON, 'r', encoding='utf-8') as f:

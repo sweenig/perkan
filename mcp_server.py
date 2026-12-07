@@ -238,15 +238,28 @@ def _tool_delete_project(args):
     return _api('DELETE', f'/api/project/{idx}')
 
 
+_ESTIMATE_PROPS = {
+    'original_estimate': {'type': ['integer', 'null'], 'minimum': 0,
+                          'description': 'First estimate of the work, in whole minutes (null or empty clears it). '
+                                         'Locked for good once the card has been in an active sprint: changing it then is refused (409).'},
+    'final_estimate': {'type': ['integer', 'null'], 'minimum': 0,
+                       'description': 'Revised estimate in whole minutes (null or empty clears it); editable at any time.'},
+    'estimate_source': {'type': 'string', 'enum': ['human', 'laya'],
+                        'description': "Who set final_estimate (default 'human'); cleared with the final estimate."}}
+
+_CARD_ESTIMATES = (' Cards carry original_estimate and final_estimate (whole minutes), estimate_source (human or laya, '
+                   'for the final estimate), estimate (the working figure: the final estimate, else the original) and '
+                   'original_locked (true once the card has been in an active sprint).')
+
 TOOLS = [
     ('get_board', 'Get the board: visible columns (with their cards, sorted by order) and projects. '
                   'Hidden columns are left out unless include_hidden is true. Large; prefer list_cards '
-                  'with a limit when you only need a few cards.',
+                  'with a limit when you only need a few cards.' + _CARD_ESTIMATES,
      _obj(dict(_HIDDEN, include_closed={'type': 'boolean', 'description': 'Also include done cards of closed '
                                                                          'sprints (hidden by default).'})),
      _tool_get_board),
     ('list_cards', 'List cards in global order (the "order" field, lowest first), optionally filtered and paged. '
-                   'Each card includes its column id; "total" is the number of matches before limit/offset. '
+                   'Each card includes its column id; "total" is the number of matches before limit/offset.' + _CARD_ESTIMATES + ' ' +
                    'Use column + limit to get the top N cards of a column. Cards in hidden columns are skipped '
                    'unless include_hidden is true or column names that hidden column.',
      _obj({'column': dict(_STR, description='Column id.'),
@@ -264,23 +277,27 @@ TOOLS = [
            **_HIDDEN}),
      _tool_list_cards),
     ('create_card', 'Create a card. Setting a project creates it if missing and applies its color. '
-                    'It goes after all other cards unless position is given. A card created in any column but the first joins the active sprint (as added mid-sprint) unless sprint is given.',
+                    'It goes after all other cards unless position is given. A card created in any column but the first joins the active sprint (as added mid-sprint) unless sprint is given.'
+                    ' original_estimate, final_estimate and estimate_source set its estimates (whole minutes); a card created in the active sprint has its original locked at once.',
      _obj({'title': _STR, 'description': _STR,
            'column': dict(_STR, description="Column id (default 'todo')."),
            'position': {'type': 'integer', 'description': 'Index within the column (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': dict(_STR, description='Hex color; ignored if project set.'),
            'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
-           'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'}}, ['title']),
+           'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'},
+           **_ESTIMATE_PROPS}, ['title']),
      _tool_create_card),
     ('update_card', "Update a card's fields, move it to another column, and/or reorder it. "
                     "Order is one global value per card. Moving with only 'column' keeps the card's order "
                     "value, so it lands where that value falls in the destination column. 'position' (0 = top) "
                     "places it at that index among the column's other cards, changing only this card's order "
-                    "value; it works within the current column too. Pass an empty string for project/assignee to clear them. A card outside the active sprint cannot leave the first column (add it to the sprint first, or in the same call).",
+                    "value; it works within the current column too. Pass an empty string for project/assignee to clear them. A card outside the active sprint cannot leave the first column (add it to the sprint first, or in the same call). "
+                    "original_estimate, final_estimate and estimate_source change the card's estimates (whole minutes); the original is refused with 409 once the card has been in an active sprint, the final estimate stays editable.",
      _obj({'id': _STR, 'title': _STR, 'description': _STR, 'column': dict(_STR, description='Destination column id, or "done" for the current done column.'),
            'position': {'type': 'integer', 'description': 'Index among the destination column\'s other cards (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': _STR, 'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
-           'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'}}, ['id']),
+           'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'},
+           **_ESTIMATE_PROPS}, ['id']),
      _tool_update_card),
     ('get_card_history', "A card's column-change history, oldest first (from/to column ids, UTC timestamp, "
                          "source), plus created_at, started_at, completed_at and column_since. started_at is the first move to another "
