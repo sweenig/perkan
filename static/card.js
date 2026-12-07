@@ -397,6 +397,20 @@
     return li;
   }
 
+  // Estimates beside the minutes worked, with the error (worked / estimate) once the card has worked time.
+  function renderEstimates(box, e) {
+    if (!e) return;
+    const mins = (v) => (v == null ? '—' : v + ' min');
+    const err = (v) => (v == null ? '' : ' (' + v + '× the estimate)');
+    const line = el('div', 'card-page-estimates');
+    line.id = 'cpEstimates';
+    line.append(
+      el('span', '', 'Original estimate: ' + mins(e.original_estimate) + err(e.original_error)),
+      el('span', '', 'Final estimate: ' + mins(e.final_estimate) + err(e.final_error)),
+      el('span', '', 'Worked: ' + (e.work_minutes == null ? 'unknown' : e.work_minutes + ' min')));
+    box.appendChild(line);
+  }
+
   function renderHistory(container, columns, h) {
     const names = {};
     columns.forEach((c) => { names[c.id] = c.title; });
@@ -411,6 +425,7 @@
         el('span', '', 'Completed: ' + day(h.completed_at)));
       if (h.column_since) dates.appendChild(el('span', '', 'In ' + nm(h.column) + ' since ' + day(h.column_since)));
       box.appendChild(dates);
+      renderEstimates(box, h.estimates);
       const ul = el('ul');
       (h.history || []).forEach((e) => {
         const li = el('li');

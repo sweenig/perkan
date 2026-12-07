@@ -2163,6 +2163,56 @@ class ProjectSummaryTests(Base):
         with db.read() as conn:     # the same number the card page shows
             self.assertEqual(cards['A']['minutes'], db.card_time_in_columns(conn, self.a, now=self.NOW)['work_minutes'])
 
+    def estimate(self, **by_card):
+        with db.write() as conn:
+            for cid, (orig, final) in by_card.items():
+                conn.execute('UPDATE cards SET original_estimate = ?, final_estimate = ? WHERE id = ?', (orig, final, cid))
+
+    def test_estimates_sit_beside_the_minutes_and_unestimated_cards_stay_out_of_the_ratios(self):
+        # A: 420 worked, original 300, final 600; B: 60 worked, final 30 only; D: time unknown, original 100
+        self.estimate(**{self.a: (300, 600), self.b: (None, 30), self.d: (100, None)})
+        out = self.summary()
+        cards = {c['title']: c for c in out['cards']}
+        self.assertEqual((cards['A']['original_estimate'], cards['A']['final_estimate']), (300, 600))
+        self.assertEqual((cards['A']['original_error'], cards['A']['final_error']), (1.4, 0.7))
+        self.assertEqual((cards['B']['original_error'], cards['B']['final_error']), (None, 2.0))
+        self.assertEqual((cards['D']['original_error'], cards['D']['final_error']), (None, None))   # unknown time: no ratio
+        self.assertEqual(out['estimates']['original'],
+                         {'cards': 1, 'estimated_minutes': 300, 'worked_minutes': 420, 'ratio': 1.4})
+        self.assertEqual(out['estimates']['final'],
+                         {'cards': 2, 'estimated_minutes': 630, 'worked_minutes': 480, 'ratio': 0.76})
+
+    def test_no_estimates_means_no_ratio_not_zero(self):
+        self.assertEqual(self.summary()['estimates']['final'],
+                         {'cards': 0, 'estimated_minutes': 0, 'worked_minutes': 0, 'ratio': None})
+
+    def test_card_history_reports_the_same_worked_minutes_as_the_project_summary(self):
+        self.estimate(**{self.a: (300, 600)})
+        listed = {c['title']: c for c in self.summary()['cards']}['A']
+        est = self.c.get(f'/api/card/{self.a}/history').get_json()['estimates']
+        self.assertEqual(est['work_minutes'], listed['minutes'])
+        self.assertEqual((est['original_estimate'], est['final_estimate'], est['estimate']), (300, 600, 600))
+        self.assertEqual((est['original_error'], est['final_error']), (1.4, 0.7))
+        bare = self.c.get(f'/api/card/{self.b}/history').get_json()['estimates']
+        self.assertEqual((bare['original_error'], bare['final_error']), (None, None))
+
+    def test_stats_return_estimate_error_overall_and_per_project(self):
+        self.estimate(**{self.a: (300, 600), self.b: (None, 30)})
+        with db.read() as conn:
+            stats = db.card_stats(conn, now='2026-11-20T12:00:00Z')
+        a = next(r for r in stats['cards'] if r['id'] == self.a)
+        self.assertEqual((a['work_minutes'], a['original_error'], a['final_error']), (420, 1.4, 0.7))
+        self.assertNotIn('original_error', next(r for r in stats['cards'] if r['id'] == self.d))
+        self.assertEqual(stats['summary']['estimate_error']['final']['ratio'], 0.76)
+        alpha = stats['by_project']['Alpha']['estimate_error']
+        self.assertEqual(alpha['original']['ratio'], 1.4)
+        self.assertEqual(stats['by_project']['Beta']['estimate_error']['final']['cards'], 0)
+
+    def test_estimate_error_over_the_api(self):
+        self.estimate(**{self.a: (300, 600)})
+        body = self.c.get('/api/stats?project=Alpha').get_json()
+        self.assertEqual(body['summary']['estimate_error']['original']['cards'], 1)
+
     def test_top_cards_are_capped_at_25_with_the_rest_as_other(self):
         for i in range(27):
             self.card(f'X{i:02d}', rows=[('todo', '2026-11-10 08:00', 'api'), ('doing', '2026-11-10 09:00', 'api'), ('todo', '2026-11-10 09:01', 'api')])

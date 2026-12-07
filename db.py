@@ -568,6 +568,33 @@ def _summary(values):
             'min': values[0], 'max': values[-1]}
 
 
+def estimate_error(estimate, worked):
+    """Worked minutes divided by the estimate (1.0 = spot on, above 1 = it took longer), rounded to 2 places.
+    None when there is no estimate (or it is 0), or the card has no worked time yet: never a made-up zero."""
+    if not estimate or not worked:
+        return None
+    return round(worked / estimate, 2)
+
+
+def estimate_totals(pairs):
+    """Roll (estimate, worked) pairs up: {'cards', 'estimated_minutes', 'worked_minutes', 'ratio'}. Only pairs with
+    an estimate and worked time count; unestimated cards are left out, not counted as zero. ratio is None when
+    nothing counts."""
+    used = [(e, w) for e, w in pairs if e and w]
+    est, wrk = sum(e for e, _ in used), sum(w for _, w in used)
+    return {'cards': len(used), 'estimated_minutes': est, 'worked_minutes': wrk, 'ratio': estimate_error(est, wrk)}
+
+
+def card_estimates(card, work_minutes):
+    """A card's estimates beside its worked minutes: original, final, the working figure, work_minutes (None when
+    the card's time is unknown) and the error for the original and the final estimate."""
+    out = {'original_estimate': card.get('original_estimate'), 'final_estimate': card.get('final_estimate'),
+           'estimate': card.get('estimate'), 'work_minutes': work_minutes}
+    out['original_error'] = estimate_error(out['original_estimate'], work_minutes)
+    out['final_error'] = estimate_error(out['final_estimate'], work_minutes)
+    return out
+
+
 def card_stats(conn, project=None, created_since=None, completed_since=None, now=None, sprint=None):
     """Durations in days for every card, plus summaries overall, per project and per column.
 
@@ -611,6 +638,10 @@ def card_stats(conn, project=None, created_since=None, completed_since=None, now
             row['in_column_days'] = _days(row['column_since'], now)
         if not any(k in row for k in ('created_at', 'started_at', 'completed_at', 'column_since')):
             continue        # nothing was ever recorded for this card (it predates history)
+        if c.get('original_estimate') is not None or c.get('final_estimate') is not None:
+            worked = card_time_in_columns(conn, c['id'])
+            row.update({k: v for k, v in card_estimates(c, worked['work_minutes'] if worked['known'] else None).items()
+                        if v is not None})
         rows.append(row)
 
     metrics = ('backlog_days', 'work_days', 'lead_days')
@@ -643,12 +674,18 @@ def card_stats(conn, project=None, created_since=None, completed_since=None, now
             entry['carried'] = sp['carried']
         entry.update(summarize(sub))
         sprint_summaries[sp['id']] = entry
+    def estimates(subset):
+        return {'original': estimate_totals([(r.get('original_estimate'), r.get('work_minutes')) for r in subset]),
+                'final': estimate_totals([(r.get('final_estimate'), r.get('work_minutes')) for r in subset])}
+
     return {
         'as_of': now,
         'cards': rows,
         'by_sprint': sprint_summaries,
-        'summary': dict(summarize(rows), cards=len(rows), completed=sum(1 for r in rows if 'completed_at' in r)),
-        'by_project': {name: dict(summarize(sub), cards=len(sub)) for name, sub in sorted(by_project.items())},
+        'summary': dict(summarize(rows), cards=len(rows), completed=sum(1 for r in rows if 'completed_at' in r),
+                        estimate_error=estimates(rows)),
+        'by_project': {name: dict(summarize(sub), cards=len(sub), estimate_error=estimates(sub))
+                       for name, sub in sorted(by_project.items())},
         'open_by_column': {cid: dict(_summary(v), title=titles.get(cid, cid)) for cid, v in by_column.items()},
     }
 
@@ -1152,7 +1189,8 @@ def project_summary(conn, project, bucket='day', now=None, hide_empty=False):
     work_cols = {r['id'] for r in conn.execute('SELECT id FROM columns WHERE counts_as_work = 1')}
     col_titles = {r['id']: r['title'] for r in conn.execute('SELECT id, title FROM columns')}
     sprint_names = {r['id']: r['name'] for r in conn.execute('SELECT id, name FROM sprints')}
-    rows = conn.execute('SELECT id, title, column_id, sprint_id FROM cards WHERE project = ? ORDER BY ord', (project,)).fetchall()
+    rows = conn.execute('SELECT id, title, column_id, sprint_id, original_estimate, final_estimate FROM cards '
+                        'WHERE project = ? ORDER BY ord', (project,)).fetchall()
     dates = card_dates(conn, [r['id'] for r in rows])
     per_day, card_days, cards = {}, {}, []
     for r in rows:
@@ -1160,7 +1198,8 @@ def project_summary(conn, project, bucket='day', now=None, hide_empty=False):
         stays = _stays(hist, now)
         completed = (dates.get(r['id']) or (None, None, None))[1]
         card = {'id': r['id'], 'title': r['title'], 'column': col_titles.get(r['column_id'], r['column_id']),
-                'sprint': sprint_names.get(r['sprint_id']), 'sprint_id': r['sprint_id'], 'completed_at': completed, 'minutes': None}
+                'sprint': sprint_names.get(r['sprint_id']), 'sprint_id': r['sprint_id'], 'completed_at': completed, 'minutes': None,
+                'original_estimate': r['original_estimate'], 'final_estimate': r['final_estimate']}
         cards.append(card)
         if stays is None:
             continue
@@ -1182,6 +1221,9 @@ def project_summary(conn, project, bucket='day', now=None, hide_empty=False):
                     break
                 day += timedelta(days=1)
         card['minutes'] = round(seconds / 60.0)
+    for card in cards:
+        card['original_error'] = estimate_error(card['original_estimate'], card['minutes'])
+        card['final_error'] = estimate_error(card['final_estimate'], card['minutes'])
     cards.sort(key=lambda c: (-(c['minutes'] or 0), c['title'].lower()))
 
     def key(d):
@@ -1234,7 +1276,10 @@ def project_summary(conn, project, bucket='day', now=None, hide_empty=False):
     return {'project': project, 'sprints': sprints, 'color': color['color'] if color else None, 'bucket': bucket, 'tz': getattr(zone, 'key', 'UTC'),
             'as_of': _iso(now), 'first': first.isoformat() if first else None, 'last': last.isoformat() if last else None,
             'hide_empty': hide_empty, 'hidden_buckets': hidden,
-            'total_minutes': sum(c['minutes'] or 0 for c in cards), 'buckets': buckets, 'series': series, 'top': top, 'cards': cards}
+            'total_minutes': sum(c['minutes'] or 0 for c in cards),
+            'estimates': {'original': estimate_totals([(c['original_estimate'], c['minutes']) for c in cards]),
+                          'final': estimate_totals([(c['final_estimate'], c['minutes']) for c in cards])},
+            'buckets': buckets, 'series': series, 'top': top, 'cards': cards}
 
 
 def time_by_project_all_sprints(conn, now=None):

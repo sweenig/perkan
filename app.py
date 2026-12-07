@@ -741,7 +741,9 @@ def card_history(card_id):
     return jsonify({'id': card_id, 'column': column_id, 'created_at': card.get('created_at'),
                     'started_at': card.get('started_at'), 'completed_at': card.get('completed_at'),
                     'column_since': card.get('column_since'), 'history': history,
-                    'time_in_columns': time_in_columns, 'notes': notes})
+                    'time_in_columns': time_in_columns, 'notes': notes,
+                    'estimates': db.card_estimates(
+                        card, time_in_columns['work_minutes'] if time_in_columns['known'] else None)})
 
 
 @app.route('/api/card/<card_id>/notes', methods=['POST'])

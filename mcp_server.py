@@ -330,7 +330,11 @@ TOOLS = [
                        '(e.g. how long cards have been in Burn-In). Also returns by_project summaries and '
                        'open_by_column. A metric is missing for a card when a timestamp it needs was never '
                        'recorded (cards from before history). Cards carry created_at, started_at, completed_at '
-                       'and column_since in list_cards and get_board too.',
+                       'and column_since in list_cards and get_board too. Cards that have an estimate also carry work_minutes '
+                       'and original_error / final_error (worked divided by the estimate: 1 = on target, above 1 it took '
+                       'longer; missing when there is no estimate or no worked time). summary and each by_project entry '
+                       'have estimate_error {original, final}, each {cards, estimated_minutes, worked_minutes, ratio}, '
+                       'counting only cards with that estimate and worked time (unestimated cards are left out, not zero).',
      _obj({'project': _STR,
            'sprint': dict(_SPRINT_ARG, description='Only cards in this sprint (id, "active" or "backlog"). '
                                                     'by_sprint always summarises sprints: committed (the set at the start), '
