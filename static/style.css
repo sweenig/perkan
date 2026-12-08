@@ -63,7 +63,7 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 .project-preview-edit:hover{background:rgba(183,142,245,0.35)}
 
 /* per-column add button */
-.col-add{position:absolute;right:8px;bottom:8px;width:34px;height:34px;border-radius:50%;border:0;background:#1f77b4;color:#fff;font-size:20px;line-height:1;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,0.2)}
+.col-add{position:absolute;right:8px;bottom:8px;width:34px;height:34px;border-radius:50%;border:0;background:#1f77b4;color:#fff;font-size:0;padding:0;background-image:linear-gradient(#fff,#fff),linear-gradient(#fff,#fff);background-size:14px 2px,2px 14px;background-position:center;background-repeat:no-repeat;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,0.2)}
 .col-add:active{transform:translateY(1px)}
 
 /* card modal form */
