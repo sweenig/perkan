@@ -62,3 +62,9 @@
 .card-page-note-add textarea{flex:1 1 100%;min-height:54px;resize:vertical;box-sizing:border-box;padding:6px 8px;background:#0f0f18;color:#e6e8ee;border:1px solid #2a2a3a;border-radius:6px;font:inherit}
 .card-page-note-add button{padding:6px 12px;border-radius:6px;border:1px solid #3a3a52;background:#1b1b2a;color:#e6e8ee;cursor:pointer}
 .card-page-note-add .card-page-save{background:#5b2e8a;border-color:#b78ef5}
+
+.card-page-merge { margin-left: auto; }
+.card-page-merge-panel { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .5rem; }
+.card-page-merge-panel[hidden] { display: none; }
+.card-page-merge-panel input[type=search] { flex: 1 1 14rem; }
+.tl-merged { font-style: italic; }

@@ -186,6 +186,11 @@ def _tool_get_card_stats(args):
     return _api('GET', _with_query('/api/stats', args, ['project', 'sprint', 'created_since', 'completed_since', 'cards']))
 
 
+def _tool_merge_cards(args):
+    return _api('POST', '/api/merge-cards', {'source': args.get('source'), 'target': args.get('target'),
+                                             'confirm': args.get('confirm')})
+
+
 def _tool_delete_card(args):
     return _api('DELETE', f"/api/card/{args.get('id', '')}")
 
@@ -306,7 +311,10 @@ TOOLS = [
                          "list_cards and get_board. time_in_columns gives the total wall-clock minutes the card spent in each column it "
                          "has been in (repeated stays summed, the current column counting up to now; not active effort), "
                          "with stays and counts_as_work per column and work_minutes, the sum over columns marked Counts as "
-                         "work. It is {known: false, reason} for cards with no recorded column history, never zeros.",
+                         "work. It is {known: false, reason} for cards with no recorded column history, never zeros. A card that "
+                         "other cards were merged into (merge_cards) also has merged_activity: the merged cards' column "
+                         "and sprint moves with their original timestamps and merged_from {id, title}; they do not "
+                         "change this card's own dates or time_in_columns.",
      _obj({'id': _STR}, ['id']), _tool_get_card_history),
     ('add_card_note', "Append a timestamped progress note to a card without resending its description. Returns the "
                       "card id and the new note ({id, at, text, source}), not the card. Notes are listed under "
@@ -344,6 +352,22 @@ TOOLS = [
            'completed_since': dict(_STR, description='Only cards completed on/after this date (yyyy-mm-dd).'),
            'cards': {'type': 'boolean', 'description': 'false returns summaries only (default true).'}}),
      _tool_get_card_stats),
+    ('merge_cards', "Merge a duplicate card (source) into another card (target) without losing its data. The target "
+                    "survives with its own title, project, column, sprint and estimates; it gains the source's "
+                    "description (appended under a 'Merged from: <title> (<id>)' separator), every note (with its "
+                    "original time and source), links (exact duplicate URLs dropped), tags (union, at most 20), and the "
+                    "source's column and sprint moves with their original timestamps (returned as 'merged_activity' "
+                    "by get_card_history; they are kept apart from the target's own history so its dates and time per "
+                    "column do not change). A note on the target records the merge, and another records the "
+                    "source's estimates when it had any (the target's are kept). The source card is DELETED and cannot be "
+                    "brought back. Both cards must be in the same column (otherwise 409: move one first; there is no rule for which column the merged card would take). All or nothing: any failure (unknown id, source equal to target, different columns) changes nothing and "
+                    "returns an error. Without confirm true nothing is changed and the result is a preview "
+                    "({merged: false, preview}); ASK THE USER to confirm before calling again with confirm true.",
+     _obj({'source': dict(_STR, description='Id of the card to merge away (it is deleted).'),
+           'target': dict(_STR, description='Id of the card that keeps everything (it survives).'),
+           'confirm': {'type': 'boolean', 'description': 'true to really merge and delete the source; leave out '
+                                                         '(or false) to get a preview only.'}},
+          ['source', 'target']), _tool_merge_cards),
     ('delete_card', 'Delete a card by id.', _obj({'id': _STR}, ['id']), _tool_delete_card),
     ('list_columns', 'List columns (id, title, color, hidden, is_done, is_current_done, stacked, stack_group, counts_as_work) without cards. Hidden '
                      'columns are left out unless include_hidden is true. The result also has "current_done" '
