@@ -2755,5 +2755,203 @@ class CardEstimateTests(Base):
             self.assertIn(needle, card_js)
 
 
+class MergeCardsTests(InActiveSprint, Base):
+    def merge(self, source, target, confirm=True):
+        return self.c.post('/api/merge-cards', json={'source': source, 'target': target, 'confirm': confirm})
+
+    def add_note(self, card_id, text, at):
+        with db.write() as conn:
+            conn.execute('INSERT INTO card_notes (card_id, at, text, source) VALUES (?,?,?,?)', (card_id, at, text, 'api'))
+
+    def mcp(self, name, **arguments):
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                       'params': {'name': name, 'arguments': arguments}})
+        return r.get_json()['result']
+
+    def snapshot(self):
+        board = self.get('/api/board?include_hidden=true')
+        return [(c['id'], c['title'], c['description'], c['column_id'] if 'column_id' in c else col['id'],
+                 c.get('links'), c.get('tags')) for col in board['columns'] for c in col['cards']]
+
+    def test_description_appended_under_separator(self):
+        self.put('t2', description='source text')
+        self.put('t1', description='target text')
+        out = self.merge('t2', 't1').get_json()
+        self.assertTrue(out['merged'])
+        desc = self.get('/api/card/t1')['description']
+        self.assertEqual(desc, 'target text\n\n---\nMerged from: T2 (t2)\n\nsource text')
+
+    def test_empty_target_description_and_empty_source_description(self):
+        self.put('t1', description='')
+        self.put('t2', description='only source')
+        self.merge('t2', 't1')
+        self.assertEqual(self.get('/api/card/t1')['description'], '---\nMerged from: T2 (t2)\n\nonly source')
+        self.put('t3', description='keep me')
+        self.put('d1', description='')
+        self.merge('d1', 't3')
+        self.assertEqual(self.get('/api/card/t3')['description'], 'keep me')
+
+    def test_notes_keep_original_time_and_come_out_chronological(self):
+        self.add_note('t1', 'target early', '2026-01-01T00:00:00Z')
+        self.add_note('t1', 'target late', '2026-03-01T00:00:00Z')
+        self.add_note('t2', 'source middle', '2026-02-01T00:00:00Z')
+        self.merge('t2', 't1')
+        notes = self.get('/api/card/t1/history')['notes']
+        self.assertEqual([n['text'] for n in notes][:3], ['target early', 'source middle', 'target late'])
+        self.assertEqual(notes[1]['at'], '2026-02-01T00:00:00Z')
+        self.assertTrue(any(n['text'].startswith('Merged card T2 (t2)') for n in notes))
+
+    def test_links_union_drops_exact_duplicate_urls(self):
+        self.put('t1', links=[{'text': 'A', 'url': 'http://a'}])
+        self.put('t2', links=[{'text': 'A again', 'url': 'http://a'}, {'text': 'B', 'url': 'http://b'}])
+        self.merge('t2', 't1')
+        self.assertEqual(self.get('/api/card/t1')['links'],
+                         [{'text': 'A', 'url': 'http://a'}, {'text': 'B', 'url': 'http://b'}])
+
+    def test_tags_union_and_cap(self):
+        self.put('t1', tags=['x', 'y'])
+        self.put('t2', tags=['y', 'z'])
+        out = self.merge('t2', 't1').get_json()
+        self.assertEqual(sorted(self.get('/api/card/t1')['tags']), ['x', 'y', 'z'])
+        self.assertEqual((out['tags_added'], out['tags_dropped']), (1, []))
+        self.put('t3', tags=[f'a{i}' for i in range(19)], column='doing')
+        self.put('d1', tags=['b1', 'b2', 'b3'])
+        out = self.merge('d1', 't3').get_json()
+        self.assertEqual(len(self.get('/api/card/t3')['tags']), 20)
+        self.assertEqual(out['tags_dropped'], ['b2', 'b3'])
+
+    def test_activity_kept_with_original_timestamps_and_native_history_unchanged(self):
+        self.put('t2', column='doing')
+        self.put('t1', column='doing')
+        before = self.get('/api/card/t1/history')
+        self.merge('t2', 't1')
+        after = self.get('/api/card/t1/history')
+        self.assertEqual(after['history'], before['history'])           # the target's own moves and dates are untouched
+        self.assertEqual((after['started_at'], after['completed_at']), (before['started_at'], before['completed_at']))
+        merged = after['merged_activity']
+        self.assertTrue(any(m['kind'] == 'column' and m['to'] == 'doing' and m['merged_from']['id'] == 't2'
+                            for m in merged))
+        self.assertEqual([m['at'] for m in merged], sorted(m['at'] for m in merged))
+        self.assertNotIn('merged_activity', self.get('/api/card/t3/history'))
+
+    def test_estimates_kept_and_source_estimates_noted(self):
+        with db.write() as conn:
+            conn.execute('UPDATE cards SET original_estimate = 60 WHERE id = ?', ('t1',))
+            conn.execute('UPDATE cards SET original_estimate = 120, final_estimate = 150 WHERE id = ?', ('t2',))
+        self.merge('t2', 't1')
+        card = self.get('/api/card/t1')
+        self.assertEqual((card['original_estimate'], card.get('final_estimate')), (60, None))
+        notes = [n['text'] for n in self.get('/api/card/t1/history')['notes']]
+        self.assertTrue(any('original estimate 120 min' in n and 'final estimate 150 min' in n for n in notes))
+
+    def test_target_own_data_unchanged(self):
+        self.put('t1', title='Keep this title')
+        before = self.get('/api/card/t1')
+        self.merge('t2', 't1')
+        after = self.get('/api/card/t1')
+        for key in ('title', 'column', 'sprint', 'order', 'project', 'original_estimate'):
+            self.assertEqual(after.get(key), before.get(key), key)
+
+    def test_source_gone_everywhere_and_counts_consistent(self):
+        total = self.get('/api/cards?include_hidden=true')['total']
+        self.merge('t2', 't1')
+        self.assertEqual(self.c.get('/api/card/t2').status_code, 404)
+        self.assertNotIn('t2', self.global_ids())
+        self.assertNotIn('t2', self.ids('todo'))
+        self.assertEqual(self.get('/api/cards?include_hidden=true')['total'], total - 1)
+        with db.read() as conn:
+            for table in ('card_notes', 'card_history', 'card_sprint_history', 'card_merged_activity'):
+                self.assertEqual(conn.execute(f'SELECT COUNT(*) FROM {table} WHERE card_id = ?', ('t2',)).fetchone()[0], 0)
+        self.assert_invariants()
+
+    def test_preview_changes_nothing(self):
+        before = self.snapshot()
+        r = self.merge('t2', 't1', confirm=False)
+        self.assertEqual(r.status_code, 200)
+        body = r.get_json()
+        self.assertFalse(body['merged'])
+        self.assertTrue(body['confirmation_required'])
+        self.assertEqual(body['preview']['source']['id'], 't2')
+        self.assertEqual(self.snapshot(), before)
+        r = self.c.post('/api/merge-cards', json={'source': 't2', 'target': 't1'})   # confirm left out
+        self.assertFalse(r.get_json()['merged'])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_failures_change_nothing(self):
+        before = self.snapshot()
+        cases = [(('t1', 't1'), 400), (('t1', 'd1'), 409), (('nope', 't1'), 404), (('t1', 'nope'), 404), ((None, 't1'), 400), (('t1', ''), 400)]
+        for (src, tgt), status in cases:
+            r = self.merge(src, tgt)
+            self.assertEqual(r.status_code, status, (src, tgt, r.data))
+            self.assertIn('error', r.get_json())
+            r = self.merge(src, tgt, confirm=False)                  # a preview fails the same way
+            self.assertEqual(r.status_code, status)
+        self.assertEqual(self.c.post('/api/merge-cards', data='x').status_code, 400)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_error_mid_merge_rolls_everything_back(self):
+        before = self.snapshot()
+        real = db.add_card_note
+        def boom(*a, **k):
+            raise RuntimeError('boom')
+        db.add_card_note = boom
+        try:
+            with self.assertRaises(RuntimeError):
+                with db.write() as conn:
+                    db.merge_cards(conn, 't2', 't1')
+        finally:
+            db.add_card_note = real
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.get('/api/card/t1/history')['notes'], [])
+
+    def test_merging_a_merged_target_again_carries_activity(self):
+        self.put('t3', column='doing')
+        self.merge('d1', 't3')
+        self.put('t2', column='doing')
+        self.merge('t3', 't2')
+        self.put('t1', column='doing')
+        self.merge('t2', 't1')
+        merged = self.get('/api/card/t1/history')['merged_activity']
+        self.assertTrue(any(m['merged_from']['id'] == 't3' for m in merged))
+        self.assertTrue(any(m['merged_from']['id'] == 't2' for m in merged))
+
+    def test_merged_activity_survives_board_replace(self):
+        self.merge('t2', 't1')
+        board = self.get('/api/board?include_hidden=true')
+        with db.write() as conn:
+            db.replace_board(conn, perkan._normalize_board(board))
+        self.assertTrue(self.get('/api/card/t1/history')['merged_activity'])
+
+    def test_mcp_tool(self):
+        tool = next(t for t in self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+                    .get_json()['result']['tools'] if t['name'] == 'merge_cards')
+        self.assertEqual(tool['inputSchema']['required'], ['source', 'target'])
+        self.assertIn('DELETED', tool['description'])
+        preview = self.mcp('merge_cards', source='t2', target='t1')
+        self.assertFalse(preview['isError'])
+        self.assertFalse(preview['structuredContent']['merged'])
+        self.assertEqual(self.c.get('/api/card/t2').status_code, 200)
+        done = self.mcp('merge_cards', source='t2', target='t1', confirm='true')   # string boolean from a client
+        self.assertTrue(done['structuredContent']['merged'])
+        self.assertEqual(self.c.get('/api/card/t2').status_code, 404)
+        bad = self.mcp('merge_cards', source='t1', target='t1', confirm=True)
+        self.assertTrue(bad['isError'])
+
+
+class MergeUiTests(Base):
+    def test_card_page_has_merge_action_and_interleaves_merged_activity(self):
+        js = self.c.get('/static/card.js').data.decode()
+        for needle in ("'Merge into…'", "'/api/merge-cards'", 'confirm: confirmed', 'h.merged_activity', "'tl-merged'"):
+            self.assertIn(needle, js)
+
+
+class MergeMigrationTests(unittest.TestCase):
+    def test_schema_version_and_table(self):
+        self.assertGreaterEqual(db.SCHEMA_VERSION, 20)
+        with db.read() as conn:
+            self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], db.SCHEMA_VERSION)
+            conn.execute('SELECT * FROM card_merged_activity LIMIT 1')
+
+
 if __name__ == '__main__':
     unittest.main()

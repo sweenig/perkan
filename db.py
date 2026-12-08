@@ -25,7 +25,7 @@ DATA_DIR = os.environ.get('PERKAN_DATA_DIR') or os.path.join(os.path.dirname(__f
 DB_FILE = os.path.join(DATA_DIR, 'perkan.db')
 LEGACY_JSON = os.path.join(DATA_DIR, 'kanban.json')
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 ORDER_STEP = 1_000_000.0
 MIN_GAP = 1e-3   # below this, neighbouring order values are renumbered to make room
 
@@ -116,6 +116,18 @@ CREATE TABLE IF NOT EXISTS card_sprint_history (
     source      TEXT NOT NULL DEFAULT 'api'
 );
 CREATE INDEX IF NOT EXISTS idx_card_sprint_history_card ON card_sprint_history(card_id, id);
+CREATE TABLE IF NOT EXISTS card_merged_activity (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    card_id           TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    kind              TEXT NOT NULL,
+    from_value        TEXT,
+    to_value          TEXT,
+    at                TEXT NOT NULL,
+    source            TEXT NOT NULL DEFAULT 'api',
+    merged_from_id    TEXT NOT NULL,
+    merged_from_title TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_card_merged_activity_card ON card_merged_activity(card_id, at);
 CREATE TABLE IF NOT EXISTS card_notes (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
@@ -467,7 +479,7 @@ def _note_dict(row):
 
 def card_notes(conn, card_id):
     return [_note_dict(r) for r in conn.execute(
-        'SELECT id, at, text, source, edited_at FROM card_notes WHERE card_id = ? ORDER BY id', (card_id,))]
+        'SELECT id, at, text, source, edited_at FROM card_notes WHERE card_id = ? ORDER BY at, id', (card_id,))]
 
 
 def update_card_note(conn, card_id, note_id, text):
@@ -484,6 +496,145 @@ def update_card_note(conn, card_id, note_id, text):
 def delete_card_note(conn, card_id, note_id):
     """Remove a note entirely (no audit entry is kept). False if there is no such note on this card."""
     return conn.execute('DELETE FROM card_notes WHERE id = ? AND card_id = ?', (note_id, card_id)).rowcount > 0
+
+
+# ---------------------------------------------------------------- merging cards
+
+class MergeError(ValueError):
+    """A merge request that cannot be honoured (bad input, unknown card); status is the HTTP status."""
+
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+MAX_TAGS = 20
+
+
+def merged_activity(conn, card_id):
+    """Column and sprint moves copied onto this card from cards merged into it, oldest first by their own
+    timestamps: [{kind 'column'|'sprint', from, to, at, source, merged_from: {id, title}}]."""
+    return [{'kind': r['kind'], 'from': r['from_value'], 'to': r['to_value'], 'at': r['at'], 'source': r['source'],
+             'merged_from': {'id': r['merged_from_id'], 'title': r['merged_from_title']}}
+            for r in conn.execute('SELECT * FROM card_merged_activity WHERE card_id = ? ORDER BY at, id', (card_id,))]
+
+
+def _merge_plan(conn, source_id, target_id):
+    """Check the request and work out what merging would do, changing nothing."""
+    if not isinstance(source_id, str) or not source_id.strip() or not isinstance(target_id, str) or not target_id.strip():
+        raise MergeError('source and target card ids are required')
+    if source_id == target_id:
+        raise MergeError('source and target are the same card; pick two different cards')
+    source, source_col = get_card(conn, source_id)
+    if source is None:
+        raise MergeError(f'source card not found: {source_id}', 404)
+    target, target_col = get_card(conn, target_id)
+    if target is None:
+        raise MergeError(f'target card not found: {target_id}', 404)
+    if source_col != target_col:
+        # No sensible answer to "which column does the merged card go in", so the user must move one first.
+        raise MergeError(f'cards can only be merged when they are in the same column; the source is in '
+                         f'{source_col!r} and the target in {target_col!r}. Move one of them first.', 409)
+
+    description = target.get('description') or ''
+    if (source.get('description') or '').strip():
+        sep = f"---\nMerged from: {source['title']} ({source['id']})\n\n"
+        description = (description.rstrip() + '\n\n' if description.strip() else '') + sep + source['description']
+
+    links = list(target.get('links') or [])
+    seen = {l['url'] for l in links}
+    for l in source.get('links') or []:
+        if l['url'] not in seen:
+            seen.add(l['url'])
+            links.append({'text': l['text'], 'url': l['url']})
+
+    tags = list(target.get('tags') or [])
+    for t in source.get('tags') or []:
+        if t not in tags:
+            tags.append(t)
+    tags_dropped = tags[MAX_TAGS:]
+    tags = tags[:MAX_TAGS]
+
+    estimate_note = None
+    o, f = source.get('original_estimate'), source.get('final_estimate')
+    if o is not None or f is not None:
+        parts = []
+        if o is not None:
+            parts.append(f'original estimate {o} min')
+        if f is not None:
+            parts.append(f'final estimate {f} min' + (f" ({source.get('estimate_source')})" if source.get('estimate_source') else ''))
+        estimate_note = (f"Estimates of merged card {source['title']} ({source['id']}), not applied to this card "
+                         f"(its own estimates were kept): {', '.join(parts)}.")
+
+    notes = card_notes(conn, source_id)
+    column_moves = card_history(conn, source_id)
+    sprint_moves = card_sprint_history(conn, source_id)
+    carried = merged_activity(conn, source_id)
+    return {'source': source, 'target': target, 'description': description, 'links': links, 'tags': tags,
+            'tags_dropped': tags_dropped, 'estimate_note': estimate_note, 'notes': notes,
+            'column_moves': column_moves, 'sprint_moves': sprint_moves, 'carried': carried}
+
+
+def merge_preview(conn, source_id, target_id):
+    """What merge_cards would do, without doing it."""
+    plan = _merge_plan(conn, source_id, target_id)
+    src, tgt = plan['source'], plan['target']
+    return {'source': {'id': src['id'], 'title': src['title']}, 'target': {'id': tgt['id'], 'title': tgt['title']},
+            'adds': {'description': bool((src.get('description') or '').strip()), 'notes': len(plan['notes']),
+                     'links': len(plan['links']) - len(tgt.get('links') or []),
+                     'tags': len(plan['tags']) - len(tgt.get('tags') or []),
+                     'activity': len(plan['column_moves']) + len(plan['sprint_moves']) + len(plan['carried']),
+                     'estimates_recorded_in_a_note': plan['estimate_note'] is not None},
+            'tags_dropped': plan['tags_dropped']}
+
+
+def merge_cards(conn, source_id, target_id):
+    """Merge card `source_id` into card `target_id` and delete the source, inside the caller's transaction (all or
+    nothing: any error, MergeError or not, rolls both cards back when the caller's write() block exits by raising).
+
+    The target keeps its own title, project, assignee, colour, column, sprint, meeting flag and estimates. It gains:
+    the source's description appended under a "Merged from" separator; every source note with its original time
+    and source (and an extra note that records the merge, plus one for the source's estimates when it had any);
+    the source's links (an exact duplicate URL is dropped) and tags (at most 20 tags are kept); and the source's
+    column and sprint moves, copied with their own timestamps to card_merged_activity. They are kept apart from
+    the target's own history on purpose: the target's started/completed dates, time per column and sprint stats
+    are worked out from its own moves in order, and another card's moves in that chain would change them."""
+    plan = _merge_plan(conn, source_id, target_id)
+    src, tgt = plan['source'], plan['target']
+
+    conn.execute('UPDATE cards SET description = ? WHERE id = ?', (plan['description'], target_id))
+    if plan['links'] != (tgt.get('links') or []):
+        set_links(conn, target_id, plan['links'])
+    if plan['tags'] != (tgt.get('tags') or []):
+        set_tags(conn, target_id, plan['tags'])
+
+    conn.executemany('INSERT INTO card_notes (card_id, at, text, source, edited_at) VALUES (?,?,?,?,?)',
+                     [(target_id, n['at'], n['text'], n['source'], n.get('edited_at')) for n in plan['notes']])
+    rows = []
+    for h in plan['column_moves']:
+        rows.append((target_id, 'column', h['from'], h['to'], h['at'], h['source'], src['id'], src['title']))
+    for h in plan['sprint_moves']:
+        rows.append((target_id, 'sprint', h['from'], h['to'], h['at'], h['source'], src['id'], src['title']))
+    for m in plan['carried']:
+        rows.append((target_id, m['kind'], m['from'], m['to'], m['at'], m['source'],
+                     m['merged_from']['id'], m['merged_from']['title']))
+    conn.executemany('INSERT INTO card_merged_activity (card_id, kind, from_value, to_value, at, source, '
+                     'merged_from_id, merged_from_title) VALUES (?,?,?,?,?,?,?,?)', rows)
+
+    when = now_iso()
+    text = (f"Merged card {src['title']} ({src['id']}) into this card on {when}: its description, "
+            f"{len(plan['notes'])} note(s), links, tags and {len(rows)} activity entr{'y' if len(rows) == 1 else 'ies'} were copied here; "
+            f"the card was deleted.")
+    add_card_note(conn, target_id, text, 'merge')
+    if plan['estimate_note']:
+        add_card_note(conn, target_id, plan['estimate_note'], 'merge')
+
+    if conn.execute('DELETE FROM cards WHERE id = ?', (source_id,)).rowcount != 1:
+        raise MergeError(f'source card could not be deleted: {source_id}', 500)
+    return {'merged': True, 'source': {'id': src['id'], 'title': src['title']},
+            'target': {'id': tgt['id'], 'title': tgt['title']}, 'notes_copied': len(plan['notes']),
+            'activity_copied': len(rows), 'links_added': len(plan['links']) - len(tgt.get('links') or []),
+            'tags_added': len(plan['tags']) - len(tgt.get('tags') or []), 'tags_dropped': plan['tags_dropped']}
 
 
 # ---------------------------------------------------------------- column-change history
@@ -847,6 +998,9 @@ def replace_board(conn, board):
     kept_sprint = [tuple(r) for r in conn.execute(
         'SELECT card_id, from_sprint, to_sprint, at, source FROM card_sprint_history ORDER BY id')]
     kept_notes = [tuple(r) for r in conn.execute('SELECT card_id, at, text, source, edited_at FROM card_notes ORDER BY id')]
+    kept_merged = [tuple(r) for r in conn.execute(
+        'SELECT card_id, kind, from_value, to_value, at, source, merged_from_id, merged_from_title '
+        'FROM card_merged_activity ORDER BY id')]
     created = {r['id']: r['created_at'] for r in conn.execute('SELECT id, created_at FROM cards')}
     conn.execute('DELETE FROM card_notes')
     conn.execute('DELETE FROM card_links')
@@ -885,6 +1039,9 @@ def replace_board(conn, board):
         [h for h in kept_sprint if h[0] in new_ids])
     conn.executemany('INSERT INTO card_notes (card_id, at, text, source, edited_at) VALUES (?,?,?,?,?)',
                      [n for n in kept_notes if n[0] in new_ids])
+    conn.executemany('INSERT INTO card_merged_activity (card_id, kind, from_value, to_value, at, source, '
+                     'merged_from_id, merged_from_title) VALUES (?,?,?,?,?,?,?,?)',
+                     [m for m in kept_merged if m[0] in new_ids])
     backfill_done_dates(conn)
 
 
@@ -1949,6 +2106,18 @@ def _migrate_18_to_19(conn):
     logger.info('Migrated schema v18 -> v19: added the card estimate columns')
 
 
+def _migrate_19_to_20(conn):
+    """v20 adds card_merged_activity: the column and sprint moves of cards merged into another card, kept with
+    their original timestamps and where they came from (merge_cards)."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS card_merged_activity (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL, from_value TEXT, to_value TEXT, at TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'api', merged_from_id TEXT NOT NULL, merged_from_title TEXT NOT NULL)""")
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_card_merged_activity_card ON card_merged_activity(card_id, at)')
+    logger.info('Migrated schema v19 -> v20: added card_merged_activity')
+
+
 def _backup_before_migration(from_version):
     """Copy the database to perkan.db.before-v<from_version>-<utc> (next to it) before a migration changes it.
 
@@ -1992,7 +2161,7 @@ def init(normalize, default_board):
         version = conn.execute('PRAGMA user_version').fetchone()[0]
         if version >= SCHEMA_VERSION:
             return
-        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
+        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19):
             _backup_before_migration(version)
             if version == 1:
                 _migrate_1_to_2(conn)
@@ -2028,7 +2197,9 @@ def init(normalize, default_board):
                 _migrate_16_to_17(conn)
             if version <= 17:
                 _migrate_17_to_18(conn)
-            _migrate_18_to_19(conn)
+            if version <= 18:
+                _migrate_18_to_19(conn)
+            _migrate_19_to_20(conn)
         else:
             if os.path.exists(LEGACY_JSON):
                 with open(LEGACY_JSON, 'r', encoding='utf-8') as f:

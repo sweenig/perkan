@@ -738,12 +738,16 @@ def card_history(card_id):
         history = db.card_history(conn, card_id)
         time_in_columns = db.card_time_in_columns(conn, card_id)
         notes = db.card_notes(conn, card_id)
-    return jsonify({'id': card_id, 'column': column_id, 'created_at': card.get('created_at'),
-                    'started_at': card.get('started_at'), 'completed_at': card.get('completed_at'),
-                    'column_since': card.get('column_since'), 'history': history,
-                    'time_in_columns': time_in_columns, 'notes': notes,
-                    'estimates': db.card_estimates(
-                        card, time_in_columns['work_minutes'] if time_in_columns['known'] else None)})
+        merged = db.merged_activity(conn, card_id)
+    out = {'id': card_id, 'column': column_id, 'created_at': card.get('created_at'),
+           'started_at': card.get('started_at'), 'completed_at': card.get('completed_at'),
+           'column_since': card.get('column_since'), 'history': history,
+           'time_in_columns': time_in_columns, 'notes': notes,
+           'estimates': db.card_estimates(
+               card, time_in_columns['work_minutes'] if time_in_columns['known'] else None)}
+    if merged:
+        out['merged_activity'] = merged     # moves of cards merged into this one; not part of the dates above
+    return jsonify(out)
 
 
 @app.route('/api/card/<card_id>/notes', methods=['POST'])
@@ -1088,6 +1092,28 @@ def card_sprint_history(card_id):
         if card is None:
             return jsonify({'error': 'card not found'}), 404
         return jsonify({'id': card_id, 'sprint': card.get('sprint'), 'history': db.card_sprint_history(conn, card_id)})
+
+
+@app.route('/api/merge-cards', methods=['POST'])
+def merge_cards():
+    """Merge card `source` into card `target` (the target survives, the source is deleted). Without confirm true
+    nothing changes and the answer is a preview of what would be merged (merged: false)."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'JSON body required: {source, target, confirm}'}), 400
+    source_id, target_id = data.get('source'), data.get('target')
+    try:
+        if not _truthy(data.get('confirm', False)):
+            with db.read() as conn:
+                preview = db.merge_preview(conn, source_id, target_id)
+            return jsonify({'merged': False, 'confirmation_required': True, 'preview': preview,
+                            'message': 'Nothing was changed. Merging deletes the source card; send confirm: true '
+                                       'to merge it into the target.'})
+        with db.write() as conn:
+            result = db.merge_cards(conn, source_id, target_id)
+    except db.MergeError as exc:
+        return jsonify({'error': str(exc)}), exc.status
+    return jsonify(result)
 
 
 @app.route('/api/projects', methods=['GET'])
