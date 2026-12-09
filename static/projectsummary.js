@@ -13,7 +13,7 @@ async function showSprintPie() {
   $('buPieEmpty').hidden = true;
   $('buSub').textContent = '';
   $('psAll').checked = all;
-  $('psSprint').disabled = all || !$('psSprint').options.length || $('psSprint').options[0].value === '';
+  $('psSprint').disabled = all || ![...$('psSprint').options].some((o) => o.value !== '');   // the hidden "Select a sprint…" placeholder has no value; "No sprints yet" has none either
   $('psPieNote').textContent = all
     ? "Minutes the cards spent in working columns while they were in a sprint, added up over every sprint that has started. A carried-over card counts in each sprint only for the time it was there."
     : "Same measure as the burn-up: minutes the sprint's cards spent in working columns. Cards worked in parallel each count.";

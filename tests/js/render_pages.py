@@ -11,7 +11,7 @@ import app  # noqa: E402
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 client = app.app.test_client()
-for name, url in (('board', '/'), ('list', '/list'), ('sprints', '/sprints')):
+for name, url in (('board', '/'), ('list', '/list'), ('sprints', '/sprints'), ('projectsummary', '/projectsummary')):
     r = client.get(url)
     assert r.status_code == 200, (url, r.status_code)
     with open(os.path.join(out, name + '.html'), 'wb') as f:
