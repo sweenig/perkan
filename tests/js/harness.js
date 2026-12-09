@@ -12,11 +12,11 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 // The page as Flask renders it (tests/js/render_pages.py writes PERKAN_PAGES/<name>.html), with each
 // <script src="/static/x.js"> replaced by the file's text so the scripts share one global scope the way they
 // do in the browser (top-level const/let stay reachable from window.eval).
-function pageHtml(name) {
+function pageHtml(name, skip = []) {
   const dir = process.env.PERKAN_PAGES;
   if (!dir) throw new Error('PERKAN_PAGES is not set: run tests/js/render_pages.py first (see CLAUDE.local.md)');
   return fs.readFileSync(path.join(dir, name + '.html'), 'utf8')
-    .replace(/<script src="\/static\/([^"]+)"><\/script>/g, (_, f) => '<script>' + read('static/' + f).replace(/<\/script/gi, '<\\/script') + '</script>');
+    .replace(/<script src="\/static\/([^"]+)"><\/script>/g, (_, f) => skip.includes(f) ? '' : '<script>' + read('static/' + f).replace(/<\/script/gi, '<\\/script') + '</script>');
 }
 
 // data: {sprints, today, columns, cards, projects}; a test may replace fields later (page.data.cards = ...).
@@ -38,9 +38,10 @@ async function openPage(name, url, data, opts = {}) {
     if (p.pathname === '/api/cards') return { cards: page.data.cards };
     if (p.pathname === '/api/projects') return { projects: page.data.projects };
     if (p.pathname === '/api/board') return boardOf(page.data);     // the board and list pages
+    if (opts.routes && opts.routes[p.pathname]) return opts.routes[p.pathname](p, page.data);   // a page's own endpoints
     throw new Error('unexpected request ' + u);
   };
-  const dom = new JSDOM(pageHtml(name), {
+  const dom = new JSDOM(pageHtml(name, opts.skipScripts), {
     url: 'http://perkan.test' + url,
     runScripts: 'dangerously',
     pretendToBeVisual: true,
@@ -48,6 +49,7 @@ async function openPage(name, url, data, opts = {}) {
     beforeParse(w) {
       Object.entries(opts.localStorage || {}).forEach(([k, v]) => w.localStorage.setItem(k, v));   // choices saved by an earlier visit
       w.fetch = async (u) => { const body = JSON.parse(JSON.stringify(answer(u))); return { ok: true, status: 200, json: async () => body }; };
+      if (opts.window) opts.window(w);                         // stand-ins for browser features jsdom lacks (a chart library)
       w.scrollTo = (x, y) => { page.scrolledTo = [x, y]; };   // not implemented by jsdom
     },
   });
