@@ -26,13 +26,14 @@ const openPages = [];
 after(() => openPages.forEach((p) => p.close()));
 
 async function openPage(name, url, data, opts = {}) {
-  const page = { data, requests: [], errors: [] };
+  const page = { data, requests: [], urls: [], errors: [] };
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => page.errors.push(e.detail || e.message));   // uncaught errors in the page's scripts
   virtualConsole.on('error', (...a) => page.errors.push(a.join(' ')));
   const answer = (u) => {
     const p = new URL(u, 'http://perkan.test');
     page.requests.push(p.pathname);
+    page.urls.push(p.pathname + p.search);   // with the query string, for tests that check what was asked
     if (p.pathname === '/api/sprints') return { sprints: page.data.sprints, today: page.data.today };
     if (p.pathname === '/api/columns') return { columns: page.data.columns };
     if (p.pathname === '/api/cards') return { cards: page.data.cards };

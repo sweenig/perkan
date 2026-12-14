@@ -240,7 +240,10 @@
     mergeBtn.type = 'button';
     actions.append(save, msg, mergeBtn);
     left.appendChild(actions);
-    left.appendChild(buildMergePanel(mergeBtn));
+    left.appendChild(PerkanMerge.buildMergePanel(mergeBtn, {
+      cardId, getColumn: () => card.column,
+      onMerged: (target) => { location.href = '/card/' + encodeURIComponent(target); },
+    }));
 
     save.addEventListener('click', async () => {
       const newTitle = title.value.trim();
@@ -281,76 +284,6 @@
 
     buildNotesAside(notesAside);
     fillSide(history);
-  }
-
-  // "Merge into…": pick the card that survives, read what would move, confirm, and the card is merged away.
-  // The server does the merge in one transaction; this page only asks for a preview first and then confirms.
-  function buildMergePanel(button) {
-    const panel = el('div', 'card-page-merge-panel');
-    panel.hidden = true;
-    const search = el('input');
-    search.type = 'search';
-    search.placeholder = 'Find the card to merge this one into…';
-    search.setAttribute('aria-label', 'Target card search');
-    const pick = el('select');
-    pick.setAttribute('aria-label', 'Target card');
-    const go = el('button', 'card-page-save', 'Merge');
-    go.type = 'button';
-    go.disabled = true;
-    const msg = el('span', 'card-page-msg');
-    panel.append(search, pick, go, msg);
-    button.addEventListener('click', () => { panel.hidden = !panel.hidden; if (!panel.hidden) search.focus(); });
-
-    let timer = null;
-    search.addEventListener('input', () => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        const q = search.value.trim();
-        pick.innerHTML = '';
-        go.disabled = true;
-        if (!q) return;
-        try {
-          const data = await getJson('/api/cards?include_hidden=true&limit=30&query=' + encodeURIComponent(q));
-          (data.cards || []).filter((c) => c.id !== cardId).forEach((c) => {
-            const o = el('option', '', c.title + ' (' + c.id.slice(0, 8) + ')');
-            o.value = c.id;
-            pick.appendChild(o);
-          });
-          go.disabled = !pick.children.length;
-        } catch (err) { msg.className = 'card-page-msg error'; msg.textContent = 'Search failed: ' + err.message; }
-      }, 250);
-    });
-
-    go.addEventListener('click', async () => {
-      const target = pick.value;
-      if (!target) return;
-      go.disabled = true;
-      msg.className = 'card-page-msg';
-      msg.textContent = 'Checking…';
-      const call = async (confirmed) => {
-        const res = await send('POST', '/api/merge-cards', { source: cardId, target, confirm: confirmed });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.error || res.statusText);
-        return body;
-      };
-      try {
-        const p = (await call(false)).preview;
-        const a = p.adds;
-        const ok = confirm('Merge "' + p.source.title + '" into "' + p.target.title + '"?\n\n'
-          + 'Copied to the target: ' + a.notes + ' note(s), ' + a.links + ' new link(s), ' + a.tags + ' new tag(s), '
-          + a.activity + ' activity entr' + (a.activity === 1 ? 'y' : 'ies') + (a.description ? ', the description' : '') + '.\n'
-          + 'This card is then DELETED and cannot be brought back.');
-        if (!ok) { msg.textContent = 'Not merged.'; go.disabled = false; return; }
-        msg.textContent = 'Merging…';
-        await call(true);
-        location.href = '/card/' + encodeURIComponent(target);
-      } catch (err) {
-        msg.className = 'card-page-msg error';
-        msg.textContent = 'Could not merge: ' + err.message;
-        go.disabled = false;
-      }
-    });
-    return panel;
   }
 
   // The notes pane is a heading, the add-note form (built once, so a draft survives a refresh) and the list.

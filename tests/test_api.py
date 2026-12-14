@@ -2941,8 +2941,19 @@ class MergeCardsTests(InActiveSprint, Base):
 class MergeUiTests(Base):
     def test_card_page_has_merge_action_and_interleaves_merged_activity(self):
         js = self.c.get('/static/card.js').data.decode()
-        for needle in ("'Merge into…'", "'/api/merge-cards'", 'confirm: confirmed', 'h.merged_activity', "'tl-merged'"):
+        for needle in ("'Merge into…'", 'PerkanMerge.buildMergePanel', 'h.merged_activity', "'tl-merged'"):
             self.assertIn(needle, js)
+
+    def test_merge_panel_is_shared_and_limits_targets_to_the_cards_column(self):
+        merge_js = self.c.get('/static/merge.js').data.decode()
+        for needle in ("'/api/merge-cards'", 'confirm: confirmed', '&column=', 'getColumn()'):
+            self.assertIn(needle, merge_js)
+        for path in ('/', '/list', '/sprints', '/card/x'):      # every page that carries the card modal or the card page
+            html = self.c.get(path).data.decode()
+            self.assertLess(html.index('/static/merge.js'), html.index('/static/app.js' if path != '/card/x' else '/static/card.js'), path)
+        app_js = self.c.get('/static/app.js').data.decode()
+        for needle in ('editCardMergeBtn', 'PerkanMerge.buildMergePanel', 'modal.dataset.column'):
+            self.assertIn(needle, app_js)
 
 
 class MergeMigrationTests(unittest.TestCase):

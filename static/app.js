@@ -983,7 +983,7 @@ cardEditModal.innerHTML = `
         <div id="linkRowsContainer" class="link-rows"></div>
         <small class="link-hint">Add shortcuts to docs, tickets, or other resources. Leave both fields empty to remove a row.</small>
       </div>
-      <div class="modal-actions"><button id="editCardSaveBtn">Save</button> <button id="editCardSplitBtn" style="display:none" title="Split this task into two">Split</button> <button id="editCardDuplicateBtn" style="display:none">Duplicate</button> <button id="editCardDeleteBtn" class="delete-btn" style="display:none">Delete</button> <button id="editCardCancelBtn">Cancel</button> <a id="editCardOpenPage" class="view-link" href="#" style="display:none" title="Open this card as its own page">↗ Open page</a> <button id="editCardCopyLinkBtn" type="button" style="display:none" title="Copy the direct link to this card">🔗 Copy link</button></div>
+      <div class="modal-actions"><button id="editCardSaveBtn">Save</button> <button id="editCardSplitBtn" style="display:none" title="Split this task into two">Split</button> <button id="editCardDuplicateBtn" style="display:none">Duplicate</button> <button id="editCardMergeBtn" type="button" style="display:none" title="Merge this task into another card in the same column">Merge into…</button> <button id="editCardDeleteBtn" class="delete-btn" style="display:none">Delete</button> <button id="editCardCancelBtn">Cancel</button> <a id="editCardOpenPage" class="view-link" href="#" style="display:none" title="Open this card as its own page">↗ Open page</a> <button id="editCardCopyLinkBtn" type="button" style="display:none" title="Copy the direct link to this card">🔗 Copy link</button></div>
     </div>
   </div>
 `;
@@ -1188,6 +1188,8 @@ async function openCardEditModal(card, isNew = false){
   const modal = document.getElementById('cardEditModal');
   modal.dataset.cardId = card.id;
   modal.dataset.isNew = isNew;
+  modal.dataset.column = card.column || ((latestBoard.columns || []).find((c) => (c.cards || []).some((x) => x.id === card.id)) || {}).id || '';
+  resetMergePanel();
   document.getElementById('editCardTitle').value = card.title || '';
   document.getElementById('editCardDesc').value = card.description || '';
   document.getElementById('editCardAssignee').value = card.assignee || '';
@@ -1220,6 +1222,7 @@ async function openCardEditModal(card, isNew = false){
     titleEl.style.borderRadius = '6px';
     titleEl.style.display = 'inline-block';
     document.getElementById('editCardDuplicateBtn').style.display = 'none';
+    document.getElementById('editCardMergeBtn').style.display = 'none';
     document.getElementById('editCardDeleteBtn').style.display = 'none';
     document.getElementById('editCardSplitBtn').style.display = 'none';
     document.getElementById('editCardOpenPage').style.display = 'none';
@@ -1232,6 +1235,7 @@ async function openCardEditModal(card, isNew = false){
     titleEl.style.borderRadius = '';
     titleEl.style.display = '';
     document.getElementById('editCardDuplicateBtn').style.display = 'inline-block';
+    document.getElementById('editCardMergeBtn').style.display = 'inline-block';
     document.getElementById('editCardDeleteBtn').style.display = 'inline-block';
     document.getElementById('editCardSplitBtn').style.display = 'inline-block';
     const openPage = document.getElementById('editCardOpenPage');
@@ -1282,6 +1286,29 @@ document.getElementById('editCardDeleteBtn').addEventListener('click', async ()=
   await fetch('/api/card/' + cardId, {method:'DELETE'});
   closeCardEditModal();
   render();
+});
+// "Merge into…" uses the same panel as the card page; its target search is limited to the card's column.
+// The panel is built for the open card (and rebuilt whenever another is opened), under the action buttons.
+let mergePanel = null;
+function resetMergePanel(){
+  if(mergePanel){ mergePanel.remove(); mergePanel = null; }
+}
+document.getElementById('editCardMergeBtn').addEventListener('click', ()=>{
+  const modal = document.getElementById('cardEditModal');
+  if(!mergePanel){
+    const btn = document.createElement('button');   // the panel wants a toggle; the modal's own button is the real one
+    mergePanel = PerkanMerge.buildMergePanel(btn, {
+      cardId: modal.dataset.cardId,
+      getColumn: () => modal.dataset.column,
+      onMerged: () => { closeCardEditModal(); render(); },
+    });
+    modal.querySelector('.modal-actions').after(mergePanel);
+    mergePanel.hidden = false;
+    mergePanel.querySelector('input').focus();
+    return;
+  }
+  mergePanel.hidden = !mergePanel.hidden;
+  if(!mergePanel.hidden) mergePanel.querySelector('input').focus();
 });
 document.getElementById('editCardDuplicateBtn').addEventListener('click', async ()=>{
   const modal = document.getElementById('cardEditModal');
