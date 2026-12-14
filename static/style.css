@@ -317,3 +317,8 @@ a.list-edit-btn{display:inline-block;color:inherit;text-decoration:none}
 .nav-btn .mi-icon{width:20px;display:inline-flex;justify-content:center}
 .nav-caret{color:#b78ef5;font-size:12px}
 .nav-menu .menu-flyout{right:auto;left:0}
+
+/* "Merge into…" panel under the edit-card modal's buttons (the card page has its own copy in card.css). */
+#cardEditModal .card-page-merge-panel { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .5rem; }
+#cardEditModal .card-page-merge-panel[hidden] { display: none; }
+#cardEditModal .card-page-merge-panel input[type=search] { flex: 1 1 14rem; }
