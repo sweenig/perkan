@@ -16,3 +16,8 @@ for name, url in (('board', '/'), ('list', '/list'), ('sprints', '/sprints'), ('
     assert r.status_code == 200, (url, r.status_code)
     with open(os.path.join(out, name + '.html'), 'wb') as f:
         f.write(r.data)
+
+# the card page is rendered with a card that exists, so its script loads the card instead of the "not found" message
+with app.app.test_request_context('/card/c1'):
+    with open(os.path.join(out, 'card.html'), 'w', encoding='utf-8') as f:
+        f.write(app.render_template('card.html', card_id='c1', found=True))
