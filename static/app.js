@@ -352,10 +352,6 @@ function tagChipsHtml(tags) {
 }
 
 // The tags box holds a comma-separated list; the server lower-cases, trims and drops repeats.
-function parseTagsInput(value) {
-  return String(value || '').split(',').map(t => t.trim()).filter(Boolean);
-}
-
 function createCardElement(card, projectMap, working) {
   const linkCount = Array.isArray(card.links) ? card.links.length : 0;
   const projectName = card.project || '';
@@ -379,6 +375,7 @@ function createCardElement(card, projectMap, working) {
       <div class="card-footer-left">
         ${linkCount > 0 ? `<div class="card-links" title="${linkCount} link${linkCount!==1?'s':''}">🔗 ${linkCount}</div>` : ''}
         ${card.work_minutes !== undefined ? `<div class="card-age" title="Total time worked (time in columns that count as work). In this column since ${fmtDateTime(card.column_since)}">⏱ ${fmtMinutes(card.work_minutes)}</div>` : ''}
+        ${card.close_at ? `<div class="card-closes" title="Closes automatically at ${fmtDateTime(card.close_at)}">⏲ closes ${fmtDateTime(card.close_at)}</div>` : ''}
         ${card.added_after_start ? `<div class="card-added" title="Added to its sprint after the sprint started${card.added_to_sprint_at ? ' (' + fmtDateTime(card.added_to_sprint_at) + ')' : ''}">＋ added mid-sprint</div>` : ''}
       </div>
       <div class="card-footer-center">
@@ -955,9 +952,6 @@ document.addEventListener('click', (e)=>{
   // card edit modal backdrop
   const cardEditModal = document.getElementById('cardEditModal');
   if(cardEditModal && e.target.classList.contains('modal-backdrop')) cardEditModal.classList.add('hidden');
-  // split task modal backdrop
-  const splitTaskModal = document.getElementById('splitTaskModal');
-  if(splitTaskModal && e.target.classList.contains('modal-backdrop')) closeSplitTaskModal();
 });
 
 // Card edit modal
@@ -987,6 +981,9 @@ cardEditModal.innerHTML = `
       <label>Final estimate (minutes):</label>
       <input id="editCardFinalEstimate" class="modal-input" type="number" min="0" step="1" placeholder="Minutes (optional)" />
       <small id="editCardFinalHint" class="link-hint" style="display:none"></small>
+      <label>Close after (minutes):</label>
+      <input id="editCardCloseAfter" class="modal-input" type="number" min="1" step="1" placeholder="Minutes (optional): close the card automatically" />
+      <small id="editCardCloseHint" class="link-hint" style="display:none"><span id="editCardCloseAt"></span> <button type="button" id="editCardCloseCancel" class="link-button">Cancel</button></small>
       <label class="meeting-check"><input type="checkbox" id="editCardMeeting" /> Is a meeting on the calendar</label>
       <label>Description:</label>
       <textarea id="editCardDesc" placeholder="Description (optional)"></textarea>
@@ -1007,39 +1004,7 @@ document.body.appendChild(cardEditModal);
 registerProjectPicker('editCardProject');
 
 function createLinkRowElement(link, containerRef){
-  const row = document.createElement('div');
-  row.className = 'link-row';
-  row.innerHTML = `
-    <input class="link-text" placeholder="Display text" />
-    <input class="link-url" placeholder="https://example.com" />
-    <a class="link-visit" target="_blank" rel="noopener noreferrer">Visit</a>
-    <button type="button" class="link-remove">✕</button>
-  `;
-  const textValue = link && link.text ? link.text : '';
-  const urlValue = link && link.url ? link.url : '';
-  row.querySelector('.link-text').value = textValue;
-  row.querySelector('.link-url').value = urlValue;
-  const visitAnchor = row.querySelector('.link-visit');
-  const updateVisitState = () => {
-    const currentUrl = row.querySelector('.link-url').value.trim();
-    if(currentUrl){
-      visitAnchor.classList.remove('disabled');
-      visitAnchor.href = currentUrl;
-    } else {
-      visitAnchor.classList.add('disabled');
-      visitAnchor.removeAttribute('href');
-    }
-  };
-  updateVisitState();
-  row.querySelector('.link-url').addEventListener('input', updateVisitState);
-  row.querySelector('.link-remove').addEventListener('click', () => {
-    row.remove();
-    const container = containerRef || document.getElementById('linkRowsContainer');
-    if(container && !container.querySelector('.link-row')){
-      container.appendChild(createLinkRowElement({}, container));
-    }
-  });
-  return row;
+  return PerkanCard.linkRow(link, containerRef || document.getElementById('linkRowsContainer'));
 }
 
 function renderLinkRows(links){
@@ -1219,9 +1184,15 @@ async function openCardEditModal(card, isNew = false){
   finInput.value = card.final_estimate == null ? '' : card.final_estimate;
   finInput.dataset.initial = finInput.value;
   const finHint = document.getElementById('editCardFinalHint');
-  finHint.textContent = card.final_estimate != null ? 'Set by ' + (card.estimate_source || 'human') + '.'
-    : (card.original_estimate != null ? 'Not set: the original estimate is the working figure.' : '');
+  finHint.textContent = PerkanCard.finalEstimateHint(card);
   finHint.style.display = finHint.textContent ? '' : 'none';
+  const closeAfter = document.getElementById('editCardCloseAfter');
+  closeAfter.value = '';
+  modal.dataset.cancelClose = '';
+  const closeHint = document.getElementById('editCardCloseHint');
+  closeHint.style.display = card.close_at ? '' : 'none';
+  document.getElementById('editCardCloseCancel').style.display = card.close_at ? '' : 'none';
+  document.getElementById('editCardCloseAt').textContent = PerkanCard.closeHint(card, fmtDateTime);
   document.getElementById('editCardTags').value = (card.tags || []).join(', ');
   const editProjectInput = document.getElementById('editCardProject');
   populateProjectInput(editProjectInput, card.project || '');
@@ -1285,21 +1256,12 @@ function closeCardEditModal(){
 }
 
 document.getElementById('editCardCancelBtn').addEventListener('click', ()=>{ closeCardEditModal(); });
-document.getElementById('editCardCopyLinkBtn').addEventListener('click', async (ev)=>{
-  const btn = ev.currentTarget;
+document.getElementById('editCardCopyLinkBtn').addEventListener('click', (ev)=>{
   const id = document.getElementById('cardEditModal').dataset.cardId;
-  const url = location.origin + '/card/' + encodeURIComponent(id);
-  try { await navigator.clipboard.writeText(url); }
-  catch(err){ window.prompt('Copy this link', url); return; }   // clipboard needs https or localhost; show it instead
-  const old = btn.textContent;
-  btn.textContent = '✔ Copied';
-  setTimeout(()=>{ btn.textContent = old; }, 1500);
+  PerkanCard.copyLink(ev.currentTarget, location.origin + '/card/' + encodeURIComponent(id));
 });
 document.getElementById('editCardDeleteBtn').addEventListener('click', async ()=>{
-  if(!confirm('Delete this task?')) return;
-  const modal = document.getElementById('cardEditModal');
-  const cardId = modal.dataset.cardId;
-  await fetch('/api/card/' + cardId, {method:'DELETE'});
+  if(!await PerkanCard.remove(document.getElementById('cardEditModal').dataset.cardId)) return;
   closeCardEditModal();
   render();
 });
@@ -1326,66 +1288,46 @@ document.getElementById('editCardMergeBtn').addEventListener('click', ()=>{
   mergePanel.hidden = !mergePanel.hidden;
   if(!mergePanel.hidden) mergePanel.querySelector('input').focus();
 });
+// The edit dialog's form values in the shape PerkanCard expects.
+function editCardValues(){
+  const orig = document.getElementById('editCardOriginalEstimate');
+  const fin = document.getElementById('editCardFinalEstimate');
+  return {
+    title: document.getElementById('editCardTitle').value.trim(),
+    description: document.getElementById('editCardDesc').value.trim(),
+    assignee: document.getElementById('editCardAssignee').value.trim(),
+    project: document.getElementById('editCardProject').value,
+    tags: document.getElementById('editCardTags').value,
+    meeting: document.getElementById('editCardMeeting').checked,
+    links: collectLinkRows(),
+    original: orig.value, originalInitial: orig.dataset.initial, originalLocked: orig.disabled,
+    final: fin.value, finalInitial: fin.dataset.initial,
+    closeAfter: document.getElementById('editCardCloseAfter').value,
+    cancelClose: document.getElementById('cardEditModal').dataset.cancelClose === '1',
+  };
+}
+function columnOfCard(board, cardId){
+  const col = board.columns.find(c => (c.cards || []).some(x => x.id === cardId));
+  return col ? col.id : null;
+}
 document.getElementById('editCardDuplicateBtn').addEventListener('click', async ()=>{
-  const modal = document.getElementById('cardEditModal');
-  const originalCardId = modal.dataset.cardId;
-  const title = document.getElementById('editCardTitle').value.trim();
-  const description = document.getElementById('editCardDesc').value.trim();
-  const assignee = document.getElementById('editCardAssignee').value.trim();
-  if(!title) return alert('title required');
-  const links = collectLinkRows();
-  const project = document.getElementById('editCardProject').value;
-  
-  // Find the column of the original card
+  const cardId = document.getElementById('cardEditModal').dataset.cardId;
   const board = await fetchBoard();
-  let columnId = null;
-  for(const col of board.columns){
-    for(const card of col.cards){
-      if(card.id === originalCardId){
-        columnId = col.id;
-        break;
-      }
-    }
-    if(columnId) break;
-  }
-  
-  if(!columnId) return alert('Could not find column for duplicate');
-  
-  // Create new card with duplicated data
-  try {
-    const res = await fetch('/api/card', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({title, description, links, project, assignee, tags: parseTagsInput(document.getElementById('editCardTags').value), column: columnId})});
-    if(!res.ok) throw new Error('Failed to create card');
-    const newCard = await res.json();
-    if(!newCard || !newCard.id) throw new Error('No ID returned for new card');
-    
-    // Open the new card for editing
-    await openCardEditModal(newCard, true);
-  } catch(err) {
-    alert('Error duplicating card: ' + err.message);
-  }
+  const newCard = await PerkanCard.duplicate(editCardValues(), columnOfCard(board, cardId));
+  if(newCard) await openCardEditModal(newCard, true);   // open the copy for editing
+});
+document.getElementById('editCardCloseCancel').addEventListener('click', () => {
+  document.getElementById('cardEditModal').dataset.cancelClose = '1';
+  document.getElementById('editCardCloseAt').textContent = PerkanCard.CLOSE_CANCELLED;
+  document.getElementById('editCardCloseCancel').style.display = 'none';
 });
 document.getElementById('editCardSaveBtn').addEventListener('click', async ()=>{
-  const modal = document.getElementById('cardEditModal');
-  const cardId = modal.dataset.cardId;
-  const title = document.getElementById('editCardTitle').value.trim();
-  const description = document.getElementById('editCardDesc').value.trim();
-  const assignee = document.getElementById('editCardAssignee').value.trim();
-  if(!title) return alert('title required');
-  const links = collectLinkRows();
-  const project = document.getElementById('editCardProject').value;
-  const body = {title, description, links, project, assignee, tags: parseTagsInput(document.getElementById('editCardTags').value), meeting: document.getElementById('editCardMeeting').checked};
-  const origInput = document.getElementById('editCardOriginalEstimate');
-  const finInput = document.getElementById('editCardFinalEstimate');
-  const minutes = input => input.value.trim() === '' ? null : Number(input.value);
-  if(!origInput.disabled && origInput.value !== origInput.dataset.initial) body.original_estimate = minutes(origInput);
-  if(finInput.value !== finInput.dataset.initial) body.final_estimate = minutes(finInput);
+  const cardId = document.getElementById('cardEditModal').dataset.cardId;
+  const values = editCardValues();
+  if(!values.title) return alert('title required');
   try {
-    const res = await fetch('/api/card/' + cardId, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    if(!res.ok) {
-      let why = 'Failed to save card';
-      try { why = (await res.json()).error || why; } catch(e) { /* keep the generic text */ }
-      throw new Error(why);
-    }
+    const res = await PerkanCard.send('PUT', '/api/card/' + encodeURIComponent(cardId), PerkanCard.saveBody(values));
+    if(!res.ok) throw new Error(await PerkanCard.errorText(res, 'Failed to save card'));
     closeCardEditModal();
     render();
   } catch(err) {
@@ -1393,254 +1335,14 @@ document.getElementById('editCardSaveBtn').addEventListener('click', async ()=>{
   }
 });
 
-// Split task modal
-const splitTaskModal = document.createElement('div');
-splitTaskModal.id = 'splitTaskModal';
-splitTaskModal.className = 'modal hidden';
-splitTaskModal.innerHTML = `
-  <div class="modal-backdrop"></div>
-  <div class="split-modal-content">
-    <h2>Split Task</h2>
-    <div class="split-container">
-      <div class="split-pane split-left">
-        <h3>Original Task</h3>
-        <div class="card-form">
-          <label>Title:</label>
-          <input id="splitOriginalTitle" placeholder="Card title" />
-          <label>Project:</label>
-          <div class="project-picker" data-project-input="splitOriginalProject">
-            <input id="splitOriginalProject" class="modal-input project-input" placeholder="Select or type a project" autocomplete="off" />
-            <button type="button" class="project-picker-toggle" data-project-toggle="splitOriginalProject" aria-label="Show saved projects">▼</button>
-            <div class="project-picker-dropdown hidden" data-project-menu="splitOriginalProject"></div>
-          </div>
-          <label>Assignee:</label>
-          <input id="splitOriginalAssignee" class="modal-input" placeholder="Assignee (optional)" />
-          <label>Description:</label>
-          <textarea id="splitOriginalDesc" placeholder="Description (optional)"></textarea>
-          <div class="links-section">
-            <div class="links-header">
-              <span>Links</span>
-              <button type="button" id="splitOriginalAddLinkBtn">+ Link</button>
-            </div>
-            <div id="splitOriginalLinksContainer" class="link-rows"></div>
-          </div>
-        </div>
-      </div>
-      <div class="split-pane split-right">
-        <h3>New Task</h3>
-        <div class="card-form">
-          <label>Title:</label>
-          <input id="splitNewTitle" placeholder="Card title" />
-          <label>Project:</label>
-          <div class="project-picker" data-project-input="splitNewProject">
-            <input id="splitNewProject" class="modal-input project-input" placeholder="Select or type a project" autocomplete="off" />
-            <button type="button" class="project-picker-toggle" data-project-toggle="splitNewProject" aria-label="Show saved projects">▼</button>
-            <div class="project-picker-dropdown hidden" data-project-menu="splitNewProject"></div>
-          </div>
-          <label>Assignee:</label>
-          <input id="splitNewAssignee" class="modal-input" placeholder="Assignee (optional)" />
-          <label>Description:</label>
-          <textarea id="splitNewDesc" placeholder="Description (optional)"></textarea>
-          <div class="links-section">
-            <div class="links-header">
-              <span>Links</span>
-              <button type="button" id="splitNewAddLinkBtn">+ Link</button>
-            </div>
-            <div id="splitNewLinksContainer" class="link-rows"></div>
-          </div>
-        </div>
-      </div>
-    </div>
-    <div class="modal-actions">
-      <button id="splitTaskSaveBtn">Save Both</button>
-      <button id="splitTaskCancelBtn">Cancel</button>
-    </div>
-  </div>
-`;
-document.body.appendChild(splitTaskModal);
-registerProjectPicker('splitOriginalProject');
-registerProjectPicker('splitNewProject');
-
-document.getElementById('splitOriginalAddLinkBtn').addEventListener('click', () => {
-  const container = document.getElementById('splitOriginalLinksContainer');
-  if(container) container.appendChild(createLinkRowElement({}, container));
-});
-document.getElementById('splitNewAddLinkBtn').addEventListener('click', () => {
-  const container = document.getElementById('splitNewLinksContainer');
-  if(container) container.appendChild(createLinkRowElement({}, container));
-});
-
-function closeSplitTaskModal(){
-  const modal = document.getElementById('splitTaskModal');
-  const modalContent = modal.querySelector('.split-modal-content');
-  if(modalContent){
-    modalContent.style.borderColor = '';
-    modalContent.style.borderWidth = '';
-    modalContent.style.backgroundColor = '';
-  }
-  modal.classList.add('hidden');
-}
-
-async function openSplitTaskModal(card){
-  if(!latestBoard){
-    await fetchBoard();
-  }
-  const modal = document.getElementById('splitTaskModal');
-  modal.dataset.cardId = card.id;
-  
-  // Populate original task fields (read-only feel but actually editable)
-  document.getElementById('splitOriginalTitle').value = card.title || '';
-  document.getElementById('splitOriginalDesc').value = card.description || '';
-  document.getElementById('splitOriginalAssignee').value = card.assignee || '';
-  const origProjectInput = document.getElementById('splitOriginalProject');
-  populateProjectInput(origProjectInput, card.project || '');
-  
-  // Populate new task fields with same content as original
-  document.getElementById('splitNewTitle').value = card.title || '';
-  document.getElementById('splitNewDesc').value = card.description || '';
-  document.getElementById('splitNewAssignee').value = card.assignee || '';
-  const newProjectInput = document.getElementById('splitNewProject');
-  populateProjectInput(newProjectInput, card.project || '');
-
-  // Populate link rows — both panes start with the same links so user can prune per side
-  const cardLinks = Array.isArray(card.links) && card.links.length ? card.links : [{}];
-  const origLinksContainer = document.getElementById('splitOriginalLinksContainer');
-  if(origLinksContainer){
-    origLinksContainer.innerHTML = '';
-    cardLinks.forEach(link => origLinksContainer.appendChild(createLinkRowElement(link, origLinksContainer)));
-  }
-  const newLinksContainer = document.getElementById('splitNewLinksContainer');
-  if(newLinksContainer){
-    newLinksContainer.innerHTML = '';
-    cardLinks.forEach(link => newLinksContainer.appendChild(createLinkRowElement(link, newLinksContainer)));
-  }
-
-  // Apply purple styling to modal
-  const modalContent = modal.querySelector('.split-modal-content');
-  const modalPurple = '#b78ef5';
-  if(modalContent){
-    modalContent.style.borderColor = modalPurple;
-    modalContent.style.borderWidth = '2px';
-    modalContent.style.backgroundColor = '#0f0f18';
-  }
-  
-  modal.classList.remove('hidden');
-  document.getElementById('splitNewTitle').focus();
-}
-
+// Split opens the shared dialog (also used by the card page) over the board.
 document.getElementById('editCardSplitBtn').addEventListener('click', async ()=>{
-  const modal = document.getElementById('cardEditModal');
-  const cardId = modal.dataset.cardId;
+  const cardId = document.getElementById('cardEditModal').dataset.cardId;
   const board = await fetchBoard();
-  
-  // Find the card
-  let card = null;
-  for(const col of board.columns){
-    for(const c of col.cards){
-      if(c.id === cardId){
-        card = c;
-        break;
-      }
-    }
-    if(card) break;
-  }
-  
+  const card = board.columns.flatMap(c => c.cards || []).find(c => c.id === cardId);
   if(!card) return alert('Could not find card');
-  
-  // Close the edit modal and open split modal
   closeCardEditModal();
-  await openSplitTaskModal(card);
-});
-
-document.getElementById('splitTaskCancelBtn').addEventListener('click', ()=>{ closeSplitTaskModal(); });
-
-document.getElementById('splitTaskSaveBtn').addEventListener('click', async ()=>{
-  const modal = document.getElementById('splitTaskModal');
-  const cardId = modal.dataset.cardId;
-  
-  // Get original task data
-  const origTitle = document.getElementById('splitOriginalTitle').value.trim();
-  const origDesc = document.getElementById('splitOriginalDesc').value.trim();
-  const origAssignee = document.getElementById('splitOriginalAssignee').value.trim();
-  const origProject = document.getElementById('splitOriginalProject').value;
-  
-  // Get new task data
-  const newTitle = document.getElementById('splitNewTitle').value.trim();
-  const newDesc = document.getElementById('splitNewDesc').value.trim();
-  const newAssignee = document.getElementById('splitNewAssignee').value.trim();
-  const newProject = document.getElementById('splitNewProject').value;
-  
-  if(!origTitle) return alert('Original task title required');
-  if(!newTitle) return alert('New task title required');
-  
-  try {
-    // Collect links independently from each pane's UI
-    const origLinksContainer = document.getElementById('splitOriginalLinksContainer');
-    const origLinks = [];
-    if(origLinksContainer){
-      origLinksContainer.querySelectorAll('.link-row').forEach(row => {
-        const text = row.querySelector('.link-text').value.trim();
-        const url = row.querySelector('.link-url').value.trim();
-        if(!url) return;
-        origLinks.push({text: text || url, url});
-      });
-    }
-    const newLinksContainer = document.getElementById('splitNewLinksContainer');
-    const newLinks = [];
-    if(newLinksContainer){
-      newLinksContainer.querySelectorAll('.link-row').forEach(row => {
-        const text = row.querySelector('.link-text').value.trim();
-        const url = row.querySelector('.link-url').value.trim();
-        if(!url) return;
-        newLinks.push({text: text || url, url});
-      });
-    }
-
-    // Find the column of the original card
-    const boardBeforeSplit = await fetchBoard();
-    let columnId = null;
-    for(const col of boardBeforeSplit.columns){
-      for(const card of col.cards){
-        if(card.id === cardId){ columnId = col.id; break; }
-      }
-      if(columnId) break;
-    }
-    if(!columnId) throw new Error('Could not find column for new card');
-
-    // Update the original card
-    const updateRes = await fetch('/api/card/' + cardId, {
-      method:'PUT',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({
-        title: origTitle,
-        description: origDesc,
-        assignee: origAssignee,
-        project: origProject,
-        links: origLinks
-      })
-    });
-    if(!updateRes.ok) throw new Error('Failed to update original card');
-
-    // Create the new card
-    const createRes = await fetch('/api/card', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({
-        title: newTitle,
-        description: newDesc,
-        assignee: newAssignee,
-        project: newProject,
-        links: newLinks,
-        column: columnId
-      })
-    });
-    if(!createRes.ok) throw new Error('Failed to create new card');
-    
-    closeSplitTaskModal();
-    render();
-  } catch(err) {
-    alert('Error splitting task: ' + err.message);
-  }
+  PerkanCard.openSplit(card, {columnId: columnOfCard(board, cardId), projects: board.projects || [], onDone: () => render()});
 });
 
 // Card modal (new task)
@@ -1746,8 +1448,7 @@ document.addEventListener('keydown', (e)=>{
     if(cm && !cm.classList.contains('hidden')) cm.classList.add('hidden');
     const cem = document.getElementById('cardEditModal');
     if(cem && !cem.classList.contains('hidden')) cem.classList.add('hidden');
-    const stm = document.getElementById('splitTaskModal');
-    if(stm && !stm.classList.contains('hidden')) closeSplitTaskModal();
+    PerkanCard.closeSplit();
   }
 });
 

@@ -257,6 +257,17 @@ _BACKDATE_PROPS = {
 }
 
 
+_CLOSE_PROPS = {
+    'close_at': {'type': ['string', 'null'],
+                 'description': 'Close the card automatically at this UTC time (like 2026-12-15T14:30:00Z): it moves to the current done column and '
+                                'the history row is stamped at that time (source "scheduled"), so a meeting or fixed-length task records exactly '
+                                'that worked time even if nobody moves it. null or "" cancels. A time already past closes the card at once. '
+                                'Not before the card\'s previous column change; not with close_after_minutes. A manual column move cancels it.'},
+    'close_after_minutes': {'type': ['number', 'null'], 'exclusiveMinimum': 0,
+                            'description': 'Convenience for close_at: close the card this many minutes from now. null or "" cancels a scheduled close.'},
+}
+
+
 _ESTIMATE_PROPS = {
     'original_estimate': {'type': ['integer', 'null'], 'minimum': 0,
                           'description': 'First estimate of the work, in whole minutes (null or empty clears it). '
@@ -313,12 +324,13 @@ TOOLS = [
                     "places it at that index among the column's other cards, changing only this card's order "
                     "value; it works within the current column too. Pass an empty string for project/assignee to clear them. A card outside the active sprint cannot leave the first column (add it to the sprint first, or in the same call). "
                     "original_estimate, final_estimate and estimate_source change the card's estimates (whole minutes); the original is refused with 409 once the card has been in an active sprint, the final estimate stays editable. "
-                    "When the move changes the card's column, started_ago_minutes (or at) back-dates it: say 'I actually started 18 minutes ago' and the time counts in work_minutes and the burn-up.",
+                    "When the move changes the card's column, started_ago_minutes (or at) back-dates it: say 'I actually started 18 minutes ago' and the time counts in work_minutes and the burn-up. "
+                    "close_at (or close_after_minutes) schedules an automatic close into the current done column, stamped at that time; the card then shows close_at until it closes.",
      _obj({'id': _STR, 'title': _STR, 'description': _STR, 'column': dict(_STR, description='Destination column id, or "done" for the current done column.'),
            'position': {'type': 'integer', 'description': 'Index among the destination column\'s other cards (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': _STR, 'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
            'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'},
-           **_ESTIMATE_PROPS, **_BACKDATE_PROPS}, ['id']),
+           **_ESTIMATE_PROPS, **_BACKDATE_PROPS, **_CLOSE_PROPS}, ['id']),
      _tool_update_card),
     ('get_card_history', "A card's column-change history, oldest first (from/to column ids, UTC timestamp, "
                          "source), plus created_at, started_at, completed_at and column_since. started_at is the first move to another "
