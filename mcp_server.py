@@ -182,6 +182,10 @@ def _tool_delete_card_note(args):
     return _api('DELETE', f"/api/card/{args.get('id', '')}/notes/{args.get('note_id', '')}")
 
 
+def _tool_backdate_card(args):
+    return _api('POST', f"/api/card/{args.get('id', '')}/backdate", {'minutes': args.get('minutes')})
+
+
 def _tool_get_card_stats(args):
     return _api('GET', _with_query('/api/stats', args, ['project', 'sprint', 'created_since', 'completed_since', 'cards']))
 
@@ -243,6 +247,16 @@ def _tool_delete_project(args):
     return _api('DELETE', f'/api/project/{idx}')
 
 
+_BACKDATE_PROPS = {
+    'started_ago_minutes': {'type': 'number', 'minimum': 0,
+                            'description': 'Back-date the move (or the creation): the card changed column this many minutes ago, '
+                                           'so time worked before you touched the board counts. Recorded with source "backdated". '
+                                           'Refused (400) if it lands before the card\'s previous column change.'},
+    'at': {'type': 'string', 'description': 'Same as started_ago_minutes but as a UTC timestamp like 2026-12-15T14:30:00Z; '
+                                            'not in the future, not before the card\'s previous column change. Not with started_ago_minutes.'},
+}
+
+
 _ESTIMATE_PROPS = {
     'original_estimate': {'type': ['integer', 'null'], 'minimum': 0,
                           'description': 'First estimate of the work, in whole minutes (null or empty clears it). '
@@ -283,26 +297,28 @@ TOOLS = [
      _tool_list_cards),
     ('create_card', 'Create a card. Setting a project creates it if missing and applies its color. '
                     'It goes after all other cards unless position is given. A card created in any column but the first joins the active sprint (as added mid-sprint) unless sprint is given.'
-                    ' original_estimate, final_estimate and estimate_source set its estimates (whole minutes); a card created in the active sprint has its original locked at once.',
+                    ' original_estimate, final_estimate and estimate_source set its estimates (whole minutes); a card created in the active sprint has its original locked at once.'
+                    ' started_ago_minutes (or at) back-dates the creation, for work already under way.',
      _obj({'title': _STR, 'description': _STR,
            'column': dict(_STR, description="Column id (default 'todo')."),
            'position': {'type': 'integer', 'description': 'Index within the column (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': dict(_STR, description='Hex color; ignored if project set.'),
            'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
            'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'},
-           **_ESTIMATE_PROPS}, ['title']),
+           **_ESTIMATE_PROPS, **_BACKDATE_PROPS}, ['title']),
      _tool_create_card),
     ('update_card', "Update a card's fields, move it to another column, and/or reorder it. "
                     "Order is one global value per card. Moving with only 'column' keeps the card's order "
                     "value, so it lands where that value falls in the destination column. 'position' (0 = top) "
                     "places it at that index among the column's other cards, changing only this card's order "
                     "value; it works within the current column too. Pass an empty string for project/assignee to clear them. A card outside the active sprint cannot leave the first column (add it to the sprint first, or in the same call). "
-                    "original_estimate, final_estimate and estimate_source change the card's estimates (whole minutes); the original is refused with 409 once the card has been in an active sprint, the final estimate stays editable.",
+                    "original_estimate, final_estimate and estimate_source change the card's estimates (whole minutes); the original is refused with 409 once the card has been in an active sprint, the final estimate stays editable. "
+                    "When the move changes the card's column, started_ago_minutes (or at) back-dates it: say 'I actually started 18 minutes ago' and the time counts in work_minutes and the burn-up.",
      _obj({'id': _STR, 'title': _STR, 'description': _STR, 'column': dict(_STR, description='Destination column id, or "done" for the current done column.'),
            'position': {'type': 'integer', 'description': 'Index among the destination column\'s other cards (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': _STR, 'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
            'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'},
-           **_ESTIMATE_PROPS}, ['id']),
+           **_ESTIMATE_PROPS, **_BACKDATE_PROPS}, ['id']),
      _tool_update_card),
     ('get_card_history', "A card's column-change history, oldest first (from/to column ids, UTC timestamp, "
                          "source), plus created_at, started_at, completed_at and column_since. started_at is the first move to another "
@@ -332,6 +348,11 @@ TOOLS = [
                          "('notes'). Returns the card id and the deleted note id.",
      _obj({'id': _STR, 'note_id': dict(_STR, description="The note's id (a number, from get_card_history).",
                                        type=['integer', 'string'])}, ['id', 'note_id']), _tool_delete_card_note),
+    ('backdate_card', "Move the start of the card's current stay earlier by N minutes, for when work began before the card was "
+                      "moved on the board. Shifts the latest column change back (marked source 'backdated') so work_minutes and the "
+                      "burn-up count the extra time. Refused (400) if it would land before the card's previous column change.",
+     _obj({'id': _STR, 'minutes': {'type': 'number', 'exclusiveMinimum': 0, 'description': 'Minutes to move the start back.'}},
+          ['id', 'minutes']), _tool_backdate_card),
     ('get_card_stats', 'Durations in days per card plus summaries (n, avg, median, min, max). backlog_days = '
                        'created to started; work_days = started to completed; lead_days = created to completed; '
                        'in_column_days = time in the current column for cards not in a done column '

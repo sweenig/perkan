@@ -7,6 +7,7 @@ import logging
 import random
 import copy
 import math
+from datetime import datetime, timedelta, timezone
 
 import db
 
@@ -232,6 +233,42 @@ def _clean_sprints(raw):
 def _source():
     """Who made this change: the X-Perkan-Source header (ui, mcp, ...) or 'api'."""
     return (request.headers.get('X-Perkan-Source') or 'api').strip()[:20] or 'api'
+
+
+def _backdated_at(data, previous_at=None):
+    """The back-dated time of a move or creation: `started_ago_minutes` (minutes before now) or `at` (UTC ISO),
+    never both. Returns (at, error): (None, None) when neither is given, (None, message) when it is invalid, in the
+    future or earlier than `previous_at` (the card's latest history row)."""
+    has_ago, has_at = data.get('started_ago_minutes') is not None, data.get('at') is not None
+    if not has_ago and not has_at:
+        return None, None
+    if has_ago and has_at:
+        return None, 'give started_ago_minutes or at, not both'
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    if has_ago:
+        minutes = _finite_or_none(data['started_ago_minutes'])
+        if minutes is None or isinstance(data['started_ago_minutes'], bool) or minutes < 0:
+            return None, 'started_ago_minutes must be a number of minutes, 0 or more'
+        try:
+            when = now - timedelta(minutes=minutes)
+        except OverflowError:
+            return None, 'started_ago_minutes is too large'
+    else:
+        text = str(data['at']).strip()
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', text):
+            return None, 'at must be an ISO UTC timestamp like 2026-12-15T14:30:00Z'
+        try:
+            when = datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None, 'at is not a valid timestamp'
+    if when > now:
+        return None, 'the start time cannot be in the future'
+    if when.year < 1970:
+        return None, 'the start time is too far in the past'
+    at = when.strftime('%Y-%m-%dT%H:%M:%SZ')
+    if previous_at and at < previous_at:
+        return None, f'the start time cannot be earlier than the card\'s previous column change ({previous_at})'
+    return at, None
 
 
 @app.errorhandler(db.SprintError)
@@ -594,11 +631,16 @@ def create_card():
             card['order'] = db.order_for_position(conn, column_id, position)
         else:
             card['order'] = db.end_order(conn)   # default: after everything else
-        card['created_at'] = db.now_iso()
+        backdated, err = _backdated_at(data)
+        if err:
+            return jsonify({'error': err}), 400
+        card['created_at'] = backdated or db.now_iso()
         db.insert_card(conn, column_id, card)
-        db.record_move(conn, card['id'], None, column_id, _source(), at=card['created_at'])
+        db.record_move(conn, card['id'], None, column_id, 'backdated' if backdated else _source(), at=card['created_at'])
         if sprint_id:
             db.set_card_sprint(conn, card['id'], sprint_id, _source())
+            if backdated:      # created for work already under way: it joins the sprint then too
+                conn.execute('UPDATE card_sprint_history SET at = ? WHERE card_id = ?', (backdated, card['id']))
         card, _col = db.get_card(conn, card['id'])
         return jsonify(card), 201
 
@@ -688,9 +730,18 @@ def update_card(card_id):
             card_obj['order'] = db.order_for_position(conn, destination_column_id, position, card_id)
         # else: a plain column move keeps the card's order, so relative positions survive moves
 
+        backdated = None
+        if destination_column_id != original_column_id:
+            history = db.card_history(conn, card_id)
+            backdated, err = _backdated_at(data, history[-1]['at'] if history else None)
+            if err:
+                return jsonify({'error': err}), 400
+        elif data.get('started_ago_minutes') is not None or data.get('at') is not None:
+            return jsonify({'error': 'started_ago_minutes and at only apply when the card changes column'}), 400
         db.update_card_row(conn, card_obj, destination_column_id)
         if destination_column_id != original_column_id:
-            db.record_move(conn, card_id, original_column_id, destination_column_id, _source())
+            db.record_move(conn, card_id, original_column_id, destination_column_id,
+                           'backdated' if backdated else _source(), at=backdated)
         if sprint_change:
             db.set_card_sprint(conn, card_id, sprint_id, _source())
         card_obj, _col = db.get_card(conn, card_id)
@@ -726,6 +777,60 @@ def stats():
     if args.get('cards') is not None and not _truthy(args.get('cards')):
         result.pop('cards')
     return jsonify(result)
+
+
+def _shift_sprint_join(conn, card_id, old_start, new_start):
+    """A card back-dated to `new_start` (UTC ISO) that joined its current sprint at or after its old start (a card
+    created or added to the sprint for work already under way) joins it at the new start too, so the back-dated time
+    reaches the sprint's burn-up. The join moves by the same amount, never before the card's previous sprint row.
+    A card that was already in the sprint before its old start is left alone."""
+    row = conn.execute('SELECT sprint_id FROM cards WHERE id = ?', (card_id,)).fetchone()
+    if row is None or not row['sprint_id']:
+        return
+    joins = conn.execute('SELECT id, at FROM card_sprint_history WHERE card_id = ? ORDER BY id', (card_id,)).fetchall()
+    if not joins or joins[-1]['at'] < old_start:
+        return
+    delta = _parse_iso(old_start) - _parse_iso(new_start)
+    shifted = (_parse_iso(joins[-1]['at']) - delta).strftime('%Y-%m-%dT%H:%M:%SZ')
+    if len(joins) > 1:
+        shifted = max(shifted, joins[-2]['at'])
+    if shifted < joins[-1]['at']:
+        conn.execute('UPDATE card_sprint_history SET at = ? WHERE id = ?', (shifted, joins[-1]['id']))
+
+
+def _parse_iso(text):
+    return datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+
+
+@app.route('/api/card/<card_id>/backdate', methods=['POST'])
+def backdate_card(card_id):
+    """Move the start of the card's current stay earlier by `minutes` ("I actually started earlier"): its latest
+    history row, the move into the column it is in, is shifted back and marked 'backdated', and the sprint join moves with it when the card joined at or after the old start. Refused (400) when the
+    shift would land before the card's previous history row, 409 when the card has no history row."""
+    data = request.get_json() or {}
+    minutes = _finite_or_none(data.get('minutes'))
+    if minutes is None or isinstance(data.get('minutes'), bool) or minutes <= 0:
+        return jsonify({'error': 'minutes must be a number greater than 0'}), 400
+    with db.write() as conn:
+        card, _col = db.get_card(conn, card_id)
+        if card is None:
+            return jsonify({'error': 'card not found'}), 404
+        rows = conn.execute('SELECT id, at FROM card_history WHERE card_id = ? ORDER BY id', (card_id,)).fetchall()
+        if not rows:
+            return jsonify({'error': 'the card has no recorded column history to back-date'}), 409
+        last = rows[-1]
+        try:
+            moved = datetime.strptime(last['at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc) - timedelta(minutes=minutes)
+        except OverflowError:
+            return jsonify({'error': 'minutes is too large'}), 400
+        if moved.year < 1970:
+            return jsonify({'error': 'minutes is too large'}), 400
+        at = moved.strftime('%Y-%m-%dT%H:%M:%SZ')
+        if len(rows) > 1 and at < rows[-2]['at']:
+            return jsonify({'error': f"the start cannot be earlier than the card's previous column change ({rows[-2]['at']})"}), 400
+        conn.execute("UPDATE card_history SET at = ?, source = 'backdated' WHERE id = ?", (at, last['id']))
+        _shift_sprint_join(conn, card_id, last['at'], at)
+    return jsonify({'id': card_id, 'started_at': at, 'moved_back_minutes': minutes})
 
 
 @app.route('/api/card/<card_id>/history', methods=['GET'])

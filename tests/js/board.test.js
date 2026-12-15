@@ -86,3 +86,43 @@ for (const [why, makeBusy] of Object.entries(busy)) {
     page.close();
   });
 }
+
+test('back-dating: a card in a working column has a back-date button that posts the minutes; other columns have none', async () => {
+  const page = await open();
+  page.data.columns.push({ id: 'doing', title: 'Doing', color: '#ff00ae', hidden: false, is_done: false, counts_as_work: true });
+  page.data.cards.push({ id: 'c3', title: 'Under way', column: 'doing', project: 'Alpha', sprint: 's1' });
+  await page.window.autoRepaint();
+  const buttons = [...page.document.querySelectorAll('.card .card-backdate')];
+  assert.equal(buttons.length, 1, 'only the card in the working column');
+  assert.equal(buttons[0].closest('.card').dataset.id, 'c3');
+  const calls = [];
+  const realFetch = page.window.fetch;
+  page.window.fetch = async (url, opts) => {
+    if (!String(url).includes('/backdate')) return realFetch(url, opts);
+    calls.push([url, opts && opts.body]);
+    return { ok: true, json: async () => ({}) };
+  };
+  page.window.prompt = () => '18';
+  buttons[0].click();
+  await page.settle();
+  assert.deepEqual(calls[0], ['/api/card/c3/backdate', '{"minutes":18}']);
+  calls.length = 0;
+  page.window.prompt = () => null;
+  buttons[0].click();
+  await page.settle();
+  assert.equal(calls.filter((c) => c[0].includes('backdate')).length, 0, 'cancel sends nothing');
+  page.close();
+});
+
+test('back-dating: the new-card form shows "Started minutes ago" only for a working column', async () => {
+  const page = await open();
+  page.data.columns.push({ id: 'doing', title: 'Doing', color: '#ff00ae', hidden: false, is_done: false, counts_as_work: true });
+  await page.window.openCardModal('todo');
+  const label = page.document.getElementById('cardStartedAgoLabel');
+  assert.equal(label.classList.contains('hidden'), true);
+  const sel = page.document.getElementById('cardColumnSelect');
+  sel.value = 'doing';
+  sel.dispatchEvent(new page.window.Event('change'));
+  assert.equal(label.classList.contains('hidden'), false);
+  page.close();
+});

@@ -497,6 +497,161 @@ class CardNoteTests(Base):
             self.assertIn(needle, app_js)
 
 
+class BackdateTests(InActiveSprint, Base):
+    """started_ago_minutes / at: a move or creation recorded as having happened earlier."""
+
+    def work_minutes(self, card_id):
+        return self.get(f'/api/card/{card_id}/history')['time_in_columns']['work_minutes']
+
+    def test_move_with_started_ago_minutes_records_an_earlier_row_and_counts_the_time(self):
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        self.put('t1', column='doing', started_ago_minutes=18)
+        row = self.get('/api/card/t1/history')['history'][-1]
+        self.assertEqual((row['from'], row['to'], row['source']), ('todo', 'doing', 'backdated'))
+        age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.strptime(row['at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc))
+        self.assertAlmostEqual(age.total_seconds() / 60, 18, delta=1)
+        self.assertIn(self.work_minutes('t1'), (18, 19))
+        board = {c['id']: c for col in self.get('/api/board')['columns'] for c in col['cards']}
+        self.assertIn(board['t1']['work_minutes'], (18, 19))
+
+    def test_create_in_a_working_column_with_started_ago_minutes(self):
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        card = self.post(title='unplanned', column='doing', started_ago_minutes=30)
+        hist = self.get(f"/api/card/{card['id']}/history")
+        self.assertEqual([(e['from'], e['to'], e['source']) for e in hist['history']], [(None, 'doing', 'backdated')])
+        self.assertIn(hist['time_in_columns']['work_minutes'], (30, 31))
+        self.assertEqual(hist['created_at'], hist['history'][0]['at'])
+
+    def test_at_is_accepted_as_a_timestamp(self):
+        at = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        self.put('t1', column='doing', at=at)
+        self.assertEqual(self.get('/api/card/t1/history')['history'][-1]['at'], at)
+
+    def test_future_and_too_early_times_are_refused(self):
+        future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        for body in ({'at': future}, {'started_ago_minutes': -1}, {'started_ago_minutes': 'soon'},
+                     {'at': 'yesterday'}, {'started_ago_minutes': 5, 'at': future}):
+            r = self.c.put('/api/card/t1', json=dict(body, column='doing'))
+            self.assertEqual(r.status_code, 400, (body, r.data))
+        r = self.c.put('/api/card/t1', json={'column': 'doing', 'started_ago_minutes': 10 ** 12})   # absurdly early
+        self.assertEqual(r.status_code, 400, r.data)
+        self.assertEqual(self.get('/api/card/t1')['column'], 'todo')            # nothing moved
+        self.put('t1', column='doing')
+        earlier = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        r = self.c.put('/api/card/t1', json={'column': 'done', 'at': earlier})  # before the move into doing
+        self.assertEqual(r.status_code, 400, r.data)
+        self.assertEqual(self.get('/api/card/t1')['column'], 'doing')
+        self.assertEqual(len(self.get('/api/card/t1/history')['history']), 1)
+        r = self.c.post('/api/card', json={'title': 'x', 'column': 'doing', 'at': future})
+        self.assertEqual(r.status_code, 400)
+
+    def test_back_dating_without_a_column_change_is_refused(self):
+        r = self.c.put('/api/card/t1', json={'title': 'renamed', 'started_ago_minutes': 5})
+        self.assertEqual(r.status_code, 400, r.data)
+
+    def test_time_before_the_card_joined_the_sprint_is_not_in_the_burnup(self):
+        # an existing sprint member moved to a working column: the join came first, so earlier time stays out
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        with db.write() as conn:
+            conn.execute("UPDATE sprints SET start_date = '2000-01-01' WHERE state = 'active'")
+            sid = db.active_sprint(conn)
+            conn.execute('UPDATE card_sprint_history SET at = ? WHERE card_id = ?',
+                         ((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%M:%SZ'), 't1'))
+        self.put('t1', column='doing', started_ago_minutes=60)
+        with db.read() as conn:
+            out = db.sprint_burnup(conn, sid)
+        mine = next(c for c in out['cards'] if c['id'] == 't1')
+        self.assertTrue(10 <= mine['minutes'] < 12, mine)         # only the 10 minutes since it joined
+        self.assertIn(self.work_minutes('t1'), (60, 61))          # but all 60 are worked time on the card
+
+    def test_a_card_created_back_dated_joins_the_sprint_at_the_back_dated_time(self):
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        card = self.post(title='late', column='doing', started_ago_minutes=60)
+        with db.write() as conn:
+            conn.execute("UPDATE sprints SET start_date = '2000-01-01' WHERE state = 'active'")
+            sid = db.active_sprint(conn)
+            out = db.sprint_burnup(conn, sid)
+        mine = next(c for c in out['cards'] if c['id'] == card['id'])
+        self.assertTrue(60 <= mine['minutes'] < 62, mine)
+
+    def test_backdate_moves_the_sprint_join_when_it_came_with_the_start(self):
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        card = self.post(title='dummy', column='doing')            # created and joined the sprint just now
+        self.assertEqual(self.c.post(f"/api/card/{card['id']}/backdate", json={'minutes': 180}).status_code, 200)
+        with db.write() as conn:
+            conn.execute("UPDATE sprints SET start_date = '2000-01-01' WHERE state = 'active'")
+            sid = db.active_sprint(conn)
+            out = db.sprint_burnup(conn, sid)
+        mine = next(c for c in out['cards'] if c['id'] == card['id'])
+        self.assertTrue(180 <= mine['minutes'] < 182, mine)
+
+    def test_backdate_leaves_the_sprint_join_alone_when_the_card_was_in_the_sprint_before_its_start(self):
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        self.put('t1', column='doing')                              # t1 joined the sprint in setUp, before this move
+        with db.read() as conn:
+            before = [r['at'] for r in conn.execute('SELECT at FROM card_sprint_history WHERE card_id = ?', ('t1',))]
+        self.put('t1', column='doing')
+        with db.write() as conn:
+            conn.execute("UPDATE card_sprint_history SET at = '2026-01-01T00:00:00Z' WHERE card_id = 't1'")
+            conn.execute("UPDATE card_history SET at = '2026-12-01T00:00:00Z' WHERE card_id = 't1'")
+        self.assertEqual(self.c.post('/api/card/t1/backdate', json={'minutes': 30}).status_code, 200)
+        with db.read() as conn:
+            after = [r['at'] for r in conn.execute('SELECT at FROM card_sprint_history WHERE card_id = ?', ('t1',))]
+        self.assertEqual(after, ['2026-01-01T00:00:00Z'])
+
+    def test_time_after_the_card_joined_the_sprint_is_in_the_burnup(self):
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        with db.write() as conn:
+            conn.execute("UPDATE sprints SET start_date = '2000-01-01' WHERE state = 'active'")
+            sid = db.active_sprint(conn)
+            conn.execute('UPDATE card_sprint_history SET at = ? WHERE card_id = ?',
+                         ((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%SZ'), 't1'))
+        self.put('t1', column='doing', started_ago_minutes=18)
+        with db.read() as conn:
+            out = db.sprint_burnup(conn, sid)
+        mine = next(c for c in out['cards'] if c['id'] == 't1')
+        self.assertTrue(18 <= mine['minutes'] < 20, mine)
+
+    def test_the_original_estimate_still_locks_as_before(self):
+        card = self.post(title='est', column='doing', started_ago_minutes=10, original_estimate=60)
+        self.assertEqual(card['original_estimate'], 60)
+        r = self.c.put(f"/api/card/{card['id']}", json={'original_estimate': 90})
+        self.assertEqual(r.status_code, 409)
+
+    def test_backdate_endpoint_shifts_the_start_of_the_current_stay(self):
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        self.put('t1', column='doing')
+        before = self.get('/api/card/t1/history')['history'][-1]['at']
+        r = self.c.post('/api/card/t1/backdate', json={'minutes': 25})
+        self.assertEqual(r.status_code, 200, r.data)
+        hist = self.get('/api/card/t1/history')
+        row = hist['history'][-1]
+        self.assertEqual(row['source'], 'backdated')
+        delta = datetime.datetime.strptime(before, '%Y-%m-%dT%H:%M:%SZ') - datetime.datetime.strptime(row['at'], '%Y-%m-%dT%H:%M:%SZ')
+        self.assertEqual(delta.total_seconds(), 25 * 60)
+        self.assertIn(hist['time_in_columns']['work_minutes'], (25, 26))
+        self.assertEqual(len(hist['history']), 1)
+
+    def test_backdate_endpoint_refuses_bad_input_and_going_before_the_previous_row(self):
+        self.put('t1', column='doing')
+        for body in ({}, {'minutes': 0}, {'minutes': -3}, {'minutes': 'x'}, {'minutes': True}, {'minutes': 10 ** 12}):
+            self.assertEqual(self.c.post('/api/card/t1/backdate', json=body).status_code, 400, body)
+        self.put('t1', column='done')
+        # only seconds passed since the move into doing, so an hour back is before that row
+        self.assertEqual(self.c.post('/api/card/t1/backdate', json={'minutes': 60}).status_code, 400)
+        self.assertEqual(self.c.post('/api/card/nope/backdate', json={'minutes': 5}).status_code, 404)
+
+    def test_backdate_endpoint_needs_a_history_row(self):
+        self.assertEqual(self.c.post('/api/card/t1/backdate', json={'minutes': 5}).status_code, 409)
+
+    def test_mcp_tools_accept_and_describe_the_argument(self):
+        import mcp_server
+        tools = {t[0]: t for t in mcp_server.TOOLS} if hasattr(mcp_server, 'TOOLS') else {}
+        for name in ('create_card', 'update_card'):
+            self.assertIn('started_ago_minutes', json.dumps(tools[name][2]))
+        self.assertIn('minutes', tools['backdate_card'][2]['properties'])
+
+
 class HistoryTests(InActiveSprint, Base):
     def test_create_records_history_but_no_dates(self):
         card = self.post(title='x', column='todo')
