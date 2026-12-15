@@ -7,6 +7,8 @@ import logging
 import random
 import copy
 import math
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import db
@@ -33,6 +35,7 @@ DEFAULT_BOARD = {
 
 
 ESTIMATE_SOURCES = ('human', 'laya')
+CLOSE_TICK_SECONDS = 30   # how often each worker looks for cards whose close_at has passed
 
 
 def _estimate_minutes(value):
@@ -104,6 +107,9 @@ def _sanitize_card(card):
         sanitized['estimate_source'] = card.get('estimate_source') if card.get('estimate_source') in ESTIMATE_SOURCES else 'human'
     if _truthy(card.get('original_locked')):
         sanitized['original_locked'] = True
+    close_at = card.get('close_at')
+    if isinstance(close_at, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', close_at):
+        sanitized['close_at'] = close_at
     project_name = (card.get('project') or '').strip()
     if project_name:
         sanitized['project'] = project_name
@@ -269,6 +275,75 @@ def _backdated_at(data, previous_at=None):
     if previous_at and at < previous_at:
         return None, f'the start time cannot be earlier than the card\'s previous column change ({previous_at})'
     return at, None
+
+
+def _close_request(data, previous_at=None):
+    """The scheduled close asked for in a request: `close_at` (UTC ISO) or `close_after_minutes` (a number above 0,
+    counted from now), never both; null or an empty string cancels. Returns (present, close_at, error): present is
+    False when the request does not mention either, close_at None means cancel. A time in the past is accepted (the
+    card closes at once) but not before `previous_at`, the card's latest column change."""
+    has_at, has_after = 'close_at' in data, 'close_after_minutes' in data
+    if not has_at and not has_after:
+        return False, None, None
+    if has_at and has_after and data['close_at'] not in (None, '') and data['close_after_minutes'] not in (None, ''):
+        return True, None, 'give close_at or close_after_minutes, not both'
+    key = 'close_at' if data.get('close_at') not in (None, '') or not has_after else 'close_after_minutes'
+    value = data.get(key)
+    if value in (None, ''):
+        return True, None, None
+    if key == 'close_after_minutes':
+        minutes = _finite_or_none(value)
+        if minutes is None or isinstance(value, bool) or minutes <= 0:
+            return True, None, 'close_after_minutes must be a number of minutes above 0'
+        try:
+            when = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=minutes)
+        except OverflowError:
+            return True, None, 'close_after_minutes is too large'
+        if when.year > 9000:
+            return True, None, 'close_after_minutes is too large'
+        at = when.strftime('%Y-%m-%dT%H:%M:%SZ')
+    else:
+        text = str(value).strip()
+        try:
+            if not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', text):
+                raise ValueError
+            when = datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ')
+        except ValueError:
+            return True, None, 'close_at must be an ISO UTC timestamp like 2026-12-15T14:30:00Z'
+        if when.year < 1970:
+            return True, None, 'close_at is too far in the past'
+        at = text
+    if previous_at and at < previous_at:
+        return True, None, f"close_at cannot be earlier than the card's previous column change ({previous_at})"
+    return True, at, None
+
+
+@app.before_request
+def _apply_scheduled_closes():
+    """Lazily close cards whose close_at has passed, before any page or API call is served. The cheap check
+    needs no write lock; the closing itself re-selects inside an exclusive transaction, so workers racing on the
+    same card write one history row."""
+    if request.path.startswith('/static/'):
+        return
+    close_due_cards()
+
+
+def close_due_cards():
+    with db.read() as conn:
+        due = db.has_due_close(conn)
+    if due:
+        with db.write() as conn:
+            return db.close_due(conn)
+    return 0
+
+
+def _close_tick():
+    while True:
+        time.sleep(CLOSE_TICK_SECONDS)
+        try:
+            close_due_cards()
+        except Exception:
+            app.logger.exception('Scheduled close tick failed')
 
 
 @app.errorhandler(db.SprintError)
@@ -738,12 +813,36 @@ def update_card(card_id):
                 return jsonify({'error': err}), 400
         elif data.get('started_ago_minutes') is not None or data.get('at') is not None:
             return jsonify({'error': 'started_ago_minutes and at only apply when the card changes column'}), 400
+        moved = destination_column_id != original_column_id
+        if moved:
+            card_obj.pop('close_at', None)      # a manual move cancels a scheduled close
+        history = db.card_history(conn, card_id)
+        close_requested, close_at, err = _close_request(data, backdated or (history[-1]['at'] if history else None))
+        if err:
+            return jsonify({'error': err}), 400
+        if close_requested and close_at:
+            is_done = conn.execute('SELECT is_done FROM columns WHERE id = ?', (destination_column_id,)).fetchone()
+            if is_done and is_done['is_done']:
+                return jsonify({'error': 'the card is in a done column; there is nothing to close'}), 400
+            if destination_column_id == db.list_columns(conn, include_hidden=True)[0]['id']:
+                card_sprint = sprint_id if sprint_change else card_obj.get('sprint')
+                if not card_sprint or card_sprint != db.active_sprint(conn):
+                    return jsonify({'error': 'only cards in the active sprint can leave the first column, so '
+                                             'only they can be scheduled to close; add the card to the active sprint first'}), 409
+        if close_requested:
+            if close_at:
+                card_obj['close_at'] = close_at
+            else:
+                card_obj.pop('close_at', None)
         db.update_card_row(conn, card_obj, destination_column_id)
-        if destination_column_id != original_column_id:
+        if moved:
             db.record_move(conn, card_id, original_column_id, destination_column_id,
                            'backdated' if backdated else _source(), at=backdated)
+            if close_requested and close_at:    # the move cleared it; the request asks for a new one
+                conn.execute('UPDATE cards SET close_at = ? WHERE id = ?', (close_at, card_id))
         if sprint_change:
             db.set_card_sprint(conn, card_id, sprint_id, _source())
+        db.close_due(conn)
         card_obj, _col = db.get_card(conn, card_id)
         return jsonify(card_obj)
 
@@ -1301,6 +1400,17 @@ def delete_project(project_idx):
 
 from mcp_server import mcp_bp  # noqa: E402
 app.register_blueprint(mcp_bp)
+
+
+def _start_close_tick():
+    """One daemon thread per worker closes due cards even when nobody is reading the board. Safe with several
+    workers (and across restarts): the closing is idempotent, see db.close_due."""
+    if os.environ.get('PERKAN_CLOSE_TICK', '1') == '0':
+        return
+    threading.Thread(target=_close_tick, name='close-tick', daemon=True).start()
+
+
+_start_close_tick()
 
 
 if __name__ == '__main__':

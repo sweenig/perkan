@@ -21,13 +21,8 @@
     return isNaN(d) ? String(iso) : d.toLocaleDateString();
   };
 
-  // Changes made on this page are recorded as coming from the UI, like the board's own (app.js adds the same header).
-  function send(method, url, body) {
-    return fetch(url, {
-      method, headers: { 'Content-Type': 'application/json', 'X-Perkan-Source': 'ui' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  }
+  // Changes made on this page are recorded as coming from the UI (PerkanCard sends the same header as the board).
+  const send = PerkanCard.send;
 
   async function getJson(url) {
     const res = await fetch(url);
@@ -46,30 +41,6 @@
     p.appendChild(a);
     box.appendChild(p);
     root.appendChild(box);
-  }
-
-  function copyLink(button) {
-    const url = location.href;
-    const done = () => {
-      const old = button.textContent;
-      button.textContent = '✔ Copied';
-      setTimeout(() => { button.textContent = old; }, 1500);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(url).then(done, () => fallbackCopy(url, done));
-    } else {
-      fallbackCopy(url, done);
-    }
-  }
-  function fallbackCopy(text, done) {
-    const t = el('textarea');
-    t.value = text;
-    t.style.position = 'fixed';
-    t.style.opacity = '0';
-    document.body.appendChild(t);
-    t.select();
-    try { document.execCommand('copy'); done(); } catch (e) { /* the URL is in the address bar */ }
-    t.remove();
   }
 
   function linkRow(link, box) {
@@ -138,7 +109,7 @@
     title.setAttribute('aria-label', 'Title');
     const copy = el('button', '', '🔗 Copy link');
     copy.type = 'button';
-    copy.addEventListener('click', () => copyLink(copy));
+    copy.addEventListener('click', () => PerkanCard.copyLink(copy, location.href));
     top.append(title, copy);
     left.appendChild(top);
 
@@ -215,11 +186,26 @@
     }
     const fin = minutesInput(card.final_estimate);
     const finField = field('Final estimate (minutes)', fin, 'cpFinalEstimate');
-    const finHint = card.final_estimate != null
-      ? 'Set by ' + (card.estimate_source || 'human') + '.'
-      : (card.original_estimate != null ? 'Not set: the original estimate is the working figure.' : '');
+    const finHint = PerkanCard.finalEstimateHint(card);
     if (finHint) finField.appendChild(el('small', 'card-page-hint', finHint));
     side.append(origField, finField);
+
+    // Scheduled close: shown while pending; type minutes to schedule one, or cancel the pending one.
+    const closeIn = minutesInput(null);
+    closeIn.min = '1';
+    const closeField = field('Close after (minutes)', closeIn, 'cpCloseAfter');
+    let cancelClose = false;
+    if (card.close_at) {
+      const when = el('small', 'card-page-hint', PerkanCard.closeHint(card, (iso) => new Date(iso).toLocaleString()));
+      when.id = 'cpCloseAt';
+      const cancel = el('button', 'card-page-link', 'Cancel');
+      cancel.type = 'button';
+      cancel.id = 'cpCloseCancel';
+      cancel.addEventListener('click', () => { cancelClose = true; when.textContent = PerkanCard.CLOSE_CANCELLED; cancel.remove(); });
+      when.append(' ', cancel);
+      closeField.appendChild(when);
+    }
+    side.appendChild(closeField);
 
     const meetingLabel = el('label', 'card-page-meeting');
     const meeting = el('input');
@@ -238,27 +224,47 @@
     msg.setAttribute('role', 'status');
     const mergeBtn = el('button', 'card-page-merge', 'Merge into…');
     mergeBtn.type = 'button';
-    actions.append(save, msg, mergeBtn);
+    const splitBtn = el('button', 'card-page-split', 'Split');
+    splitBtn.type = 'button';
+    splitBtn.title = 'Split this task into two';
+    const dupBtn = el('button', 'card-page-duplicate', 'Duplicate');
+    dupBtn.type = 'button';
+    const delBtn = el('button', 'card-page-delete delete-btn', 'Delete');
+    delBtn.type = 'button';
+    actions.append(save, msg, splitBtn, dupBtn, mergeBtn, delBtn);
     left.appendChild(actions);
     left.appendChild(PerkanMerge.buildMergePanel(mergeBtn, {
       cardId, getColumn: () => card.column,
       onMerged: (target) => { location.href = '/card/' + encodeURIComponent(target); },
     }));
 
+    // The form's values in the shape PerkanCard expects (the same call the board's edit dialog makes).
+    const formValues = (newTitle, links) => ({
+      title: newTitle, description: desc.value, project: project.value.trim(), assignee: assignee.value.trim(),
+      tags: tags.value, meeting: meeting.checked, links,
+      original: orig.value, originalInitial: card.original_estimate == null ? '' : card.original_estimate,
+      originalLocked: !!card.original_locked,
+      final: fin.value, finalInitial: card.final_estimate == null ? '' : card.final_estimate,
+      closeAfter: closeIn.value, cancelClose,
+    });
+    const readLinks = () => [...linksBox.querySelectorAll('.card-page-links-row')]
+      .map((r) => { const i = r.querySelectorAll('input'); return { text: i[0].value.trim(), url: i[1].value.trim() }; })
+      .filter((l) => l.url);
+    splitBtn.addEventListener('click', () => PerkanCard.openSplit(card, {
+      columnId: card.column, projects, onDone: () => load(),
+    }));
+    dupBtn.addEventListener('click', async () => {
+      const copy = await PerkanCard.duplicate(formValues(title.value.trim(), readLinks()), card.column);
+      if (copy) location.href = '/card/' + encodeURIComponent(copy.id);
+    });
+    delBtn.addEventListener('click', async () => {
+      if (await PerkanCard.remove(cardId)) location.href = '/';
+    });
+
     save.addEventListener('click', async () => {
       const newTitle = title.value.trim();
       if (!newTitle) { msg.textContent = 'A title is required.'; msg.className = 'card-page-msg error'; return; }
-      const links = [...linksBox.querySelectorAll('.card-page-links-row')]
-        .map((r) => { const i = r.querySelectorAll('input'); return { text: i[0].value.trim(), url: i[1].value.trim() }; })
-        .filter((l) => l.url);
-      const body = {
-        title: newTitle, description: desc.value, project: project.value.trim(),
-        assignee: assignee.value.trim(), meeting: meeting.checked, links,
-        tags: tags.value.split(',').map((t) => t.trim()).filter(Boolean),
-      };
-      const minutes = (input) => (input.value.trim() === '' ? null : Number(input.value));
-      if (!card.original_locked) body.original_estimate = minutes(orig);
-      if (minutes(fin) !== (card.final_estimate == null ? null : card.final_estimate)) body.final_estimate = minutes(fin);
+      const body = PerkanCard.saveBody(formValues(newTitle, readLinks()));
       if (colSel.value !== card.column) body.column = colSel.value;
       if (sprintSel.value !== (card.sprint || 'backlog')) body.sprint = sprintSel.value;
       save.disabled = true;

@@ -25,7 +25,7 @@ DATA_DIR = os.environ.get('PERKAN_DATA_DIR') or os.path.join(os.path.dirname(__f
 DB_FILE = os.path.join(DATA_DIR, 'perkan.db')
 LEGACY_JSON = os.path.join(DATA_DIR, 'kanban.json')
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 ORDER_STEP = 1_000_000.0
 MIN_GAP = 1e-3   # below this, neighbouring order values are renumbered to make room
 
@@ -79,7 +79,8 @@ CREATE TABLE IF NOT EXISTS cards (
     original_estimate INTEGER,
     final_estimate    INTEGER,
     estimate_source   TEXT,
-    original_locked   INTEGER NOT NULL DEFAULT 0
+    original_locked   INTEGER NOT NULL DEFAULT 0,
+    close_at          TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_cards_column_ord ON cards(column_id, ord);
 CREATE INDEX IF NOT EXISTS idx_cards_ord ON cards(ord);
@@ -236,6 +237,8 @@ def card_from_row(row, links, dates=None, tags=None):
         card['estimate'] = working   # the working figure: the final estimate, else the original
     if row['original_locked']:
         card['original_locked'] = True
+    if row['close_at']:
+        card['close_at'] = row['close_at']
     created = row['created_at']
     started, completed, since = (dates or {}).get(row['id'], (None, None, None))
     created = created or (dates or {}).get((row['id'], 'created'))
@@ -423,14 +426,14 @@ def get_card(conn, card_id):
 def insert_card(conn, column_id, card):
     conn.execute(
         'INSERT INTO cards (id, column_id, title, description, project, assignee, color, ord, created_at, sprint_id, meeting, '
-        'original_estimate, final_estimate, estimate_source, original_locked) '
-        'VALUES (?,?,?,?,?,?,?,?,?, (SELECT id FROM sprints WHERE id = ?), ?, ?,?,?,?)',   # unknown sprint ids become backlog
+        'original_estimate, final_estimate, estimate_source, original_locked, close_at) '
+        'VALUES (?,?,?,?,?,?,?,?,?, (SELECT id FROM sprints WHERE id = ?), ?, ?,?,?,?,?)',   # unknown sprint ids become backlog
         (card['id'], column_id, card['title'], card.get('description', ''),
          card.get('project'), card.get('assignee'), card['color'], float(card['order']),
          card.get('created_at'), card.get('sprint'), 1 if card.get('meeting') else 0,
          card.get('original_estimate'), card.get('final_estimate'),
          (card.get('estimate_source') or 'human') if card.get('final_estimate') is not None else None,
-         1 if card.get('original_locked') else 0))
+         1 if card.get('original_locked') else 0, card.get('close_at')))
     set_links(conn, card['id'], card.get('links') or [])
     set_tags(conn, card['id'], card.get('tags') or [])
 
@@ -438,12 +441,12 @@ def insert_card(conn, column_id, card):
 def update_card_row(conn, card, column_id=None):
     conn.execute(
         'UPDATE cards SET title=?, description=?, project=?, assignee=?, color=?, ord=?, meeting=?, '
-        'original_estimate=?, final_estimate=?, estimate_source=?, column_id=COALESCE(?, column_id) WHERE id=?',
+        'original_estimate=?, final_estimate=?, estimate_source=?, close_at=?, column_id=COALESCE(?, column_id) WHERE id=?',
         (card['title'], card.get('description', ''), card.get('project'), card.get('assignee'),
          card['color'], float(card['order']), 1 if card.get('meeting') else 0,
          card.get('original_estimate'), card.get('final_estimate'),
          (card.get('estimate_source') or 'human') if card.get('final_estimate') is not None else None,
-         column_id, card['id']))
+         card.get('close_at'), column_id, card['id']))
     set_links(conn, card['id'], card.get('links') or [])
     set_tags(conn, card['id'], card.get('tags') or [])
 
@@ -644,9 +647,49 @@ def now_iso():
 
 
 def record_move(conn, card_id, from_column, to_column, source='api', at=None):
-    """Append one history row: a card was created in `to_column` (from_column None) or moved there."""
+    """Append one history row: a card was created in `to_column` (from_column None) or moved there.
+    Any move cancels the card's scheduled close (close_at); the caller sets it again when it asks for one."""
+    if from_column is not None:
+        conn.execute('UPDATE cards SET close_at = NULL WHERE id = ?', (card_id,))
     conn.execute('INSERT INTO card_history (card_id, from_column, to_column, at, source) VALUES (?,?,?,?,?)',
                  (card_id, from_column, to_column, at or now_iso(), source))
+
+
+def close_due(conn, now=None):
+    """Move every card whose close_at has passed into the current done column; returns how many closed.
+
+    Call inside a write transaction. The history row is stamped at close_at (not now; never before the card's
+    last history row), source 'scheduled', and close_at is cleared. Because the due cards are selected inside the
+    exclusive transaction, workers racing on the same card produce one row. A card that is already done, or that
+    cannot leave the first column (not in the active sprint), just loses its close_at; the latter gets a note.
+    """
+    now = now or now_iso()
+    done = current_done_column(conn)
+    closed = 0
+    first = conn.execute('SELECT id FROM columns ORDER BY position LIMIT 1').fetchone()
+    for row in conn.execute('SELECT id, column_id, sprint_id, close_at FROM cards WHERE close_at IS NOT NULL '
+                            'AND close_at <= ? ORDER BY close_at, id', (now,)).fetchall():
+        cid = row['id']
+        is_done = conn.execute('SELECT is_done FROM columns WHERE id = ?', (row['column_id'],)).fetchone()
+        if done is None or (is_done and is_done['is_done']):
+            conn.execute('UPDATE cards SET close_at = NULL WHERE id = ?', (cid,))
+            continue
+        if first and row['column_id'] == first['id'] and (not row['sprint_id'] or row['sprint_id'] != active_sprint(conn)):
+            conn.execute('UPDATE cards SET close_at = NULL WHERE id = ?', (cid,))
+            add_card_note(conn, cid, 'The scheduled close at %s was dropped: the card is still in the first column '
+                                     'and not in the active sprint.' % row['close_at'], 'scheduled')
+            continue
+        last = conn.execute('SELECT at FROM card_history WHERE card_id = ? ORDER BY id DESC LIMIT 1', (cid,)).fetchone()
+        at = max(row['close_at'], last['at']) if last else row['close_at']
+        conn.execute('UPDATE cards SET column_id = ? WHERE id = ?', (done['id'], cid))
+        record_move(conn, cid, row['column_id'], done['id'], 'scheduled', at=at)
+        closed += 1
+    return closed
+
+
+def has_due_close(conn, now=None):
+    return conn.execute('SELECT 1 FROM cards WHERE close_at IS NOT NULL AND close_at <= ? LIMIT 1',
+                        (now or now_iso(),)).fetchone() is not None
 
 
 def card_history(conn, card_id):
@@ -2118,6 +2161,13 @@ def _migrate_19_to_20(conn):
     logger.info('Migrated schema v19 -> v20: added card_merged_activity')
 
 
+def _migrate_20_to_21(conn):
+    """v21 adds cards.close_at: when set (UTC ISO), the card is moved to the current done column at that time."""
+    if 'close_at' not in {r['name'] for r in conn.execute('PRAGMA table_info(cards)')}:
+        conn.execute('ALTER TABLE cards ADD COLUMN close_at TEXT')
+    logger.info('Migrated schema v20 -> v21: added cards.close_at')
+
+
 def _backup_before_migration(from_version):
     """Copy the database to perkan.db.before-v<from_version>-<utc> (next to it) before a migration changes it.
 
@@ -2161,7 +2211,7 @@ def init(normalize, default_board):
         version = conn.execute('PRAGMA user_version').fetchone()[0]
         if version >= SCHEMA_VERSION:
             return
-        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19):
+        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20):
             _backup_before_migration(version)
             if version == 1:
                 _migrate_1_to_2(conn)
@@ -2199,7 +2249,9 @@ def init(normalize, default_board):
                 _migrate_17_to_18(conn)
             if version <= 18:
                 _migrate_18_to_19(conn)
-            _migrate_19_to_20(conn)
+            if version <= 19:
+                _migrate_19_to_20(conn)
+            _migrate_20_to_21(conn)
         else:
             if os.path.exists(LEGACY_JSON):
                 with open(LEGACY_JSON, 'r', encoding='utf-8') as f:

@@ -13,6 +13,7 @@ import unittest
 
 _TMP = tempfile.mkdtemp(prefix='perkan-test-')
 os.environ['PERKAN_DATA_DIR'] = _TMP
+os.environ['PERKAN_CLOSE_TICK'] = '0'   # the tests apply scheduled closes themselves
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app as perkan   # noqa: E402
@@ -483,7 +484,7 @@ class CardNoteTests(Base):
             self.assertIn(needle, app_js)
 
     def test_card_page_marks_its_changes_as_coming_from_the_ui(self):
-        js = self.c.get('/static/card.js').data.decode()
+        js = self.c.get('/static/card.js').data.decode() + self.c.get('/static/cardshared.js').data.decode()
         self.assertIn("'X-Perkan-Source': 'ui'", js)
         r = self.c.post('/api/card/t1/notes', json={'text': 'from the page'}, headers={'X-Perkan-Source': 'ui'})
         self.assertEqual(r.get_json()['note']['source'], 'ui')
@@ -2688,12 +2689,13 @@ class CardTagTests(Base):
         app_js = self.c.get('/static/app.js').data.decode()
         self.assertIn('tagChipsHtml(card.tags)', app_js)                           # board card chips
         self.assertIn('id="editCardTags"', app_js)                                 # edit dialog box
-        self.assertGreaterEqual(app_js.count('tags: parseTagsInput('), 2)          # saved and duplicated
+        shared = self.c.get('/static/cardshared.js').data.decode()
+        self.assertGreaterEqual(shared.count('parseTags('), 3)                     # saved and duplicated, from the shared module
+        self.assertIn('tags: tags.value', self.c.get('/static/card.js').data.decode())
         self.assertIn('tagChipsHtml(card.tags)', self.c.get('/static/list.js').data.decode())
         self.assertIn("'tag-chip'", self.c.get('/static/sprints.js').data.decode())
         card_js = self.c.get('/static/card.js').data.decode()
         self.assertIn("'cpTags'", card_js)
-        self.assertIn('tags: tags.value.split', card_js)
 
 
 class CardEstimateTests(Base):
@@ -2903,11 +2905,14 @@ class CardEstimateTests(Base):
     def test_pages_show_and_edit_both_estimates(self):
         app_js = self.c.get('/static/app.js').data.decode()
         for needle in ('id="editCardOriginalEstimate"', 'id="editCardFinalEstimate"', 'origInput.disabled = !!card.original_locked',
-                       'body.original_estimate', 'body.final_estimate'):
+                       'PerkanCard.saveBody'):
             self.assertIn(needle, app_js)
         card_js = self.c.get('/static/card.js').data.decode()
-        for needle in ("'cpOriginalEstimate'", "'cpFinalEstimate'", 'orig.disabled = true', 'Locked:', 'body.original_estimate'):
+        for needle in ("'cpOriginalEstimate'", "'cpFinalEstimate'", 'orig.disabled = true', 'Locked:', 'PerkanCard.saveBody'):
             self.assertIn(needle, card_js)
+        shared = self.c.get('/static/cardshared.js').data.decode()
+        for needle in ('body.original_estimate', 'body.final_estimate', 'originalLocked'):
+            self.assertIn(needle, shared)
 
 
 class MergeCardsTests(InActiveSprint, Base):
@@ -3117,6 +3122,151 @@ class MergeMigrationTests(unittest.TestCase):
         with db.read() as conn:
             self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], db.SCHEMA_VERSION)
             conn.execute('SELECT * FROM card_merged_activity LIMIT 1')
+
+
+class ScheduledCloseTests(InActiveSprint, Base):
+    def setUp(self):
+        super().setUp()
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+
+    def iso(self, minutes):
+        when = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0) + datetime.timedelta(minutes=minutes)
+        return when.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    def rows(self, cid):
+        return self.get(f'/api/card/{cid}/history')['history']
+
+    def start_in_doing(self, minutes_ago=60):
+        card = self.post(title='meeting', column='doing', started_ago_minutes=minutes_ago)
+        return card['id']
+
+    def test_a_past_close_at_lands_in_done_on_the_next_read_stamped_at_close_at(self):
+        cid = self.start_in_doing(60)
+        close_at = self.iso(-20)
+        with db.write() as conn:        # scheduled earlier, now due
+            conn.execute('UPDATE cards SET close_at = ? WHERE id = ?', (close_at, cid))
+        card = self.get(f'/api/card/{cid}')
+        self.assertEqual(card['column'], 'done')
+        self.assertNotIn('close_at', card)
+        last = self.rows(cid)[-1]
+        self.assertEqual((last['from'], last['to'], last['at'], last['source']), ('doing', 'done', close_at, 'scheduled'))
+        self.assertEqual(card['completed_at'], close_at)
+        self.assertIn(self.get(f'/api/card/{cid}/history')['time_in_columns']['work_minutes'], (39, 40, 41))
+
+    def test_burnup_minutes_end_at_close_at(self):
+        cid = self.start_in_doing(60)
+        self.assertEqual(self.c.put(f'/api/card/{cid}', json={'close_at': self.iso(-30)}).status_code, 200)
+        with db.write() as conn:
+            conn.execute("UPDATE sprints SET start_date = '2000-01-01' WHERE state = 'active'")
+            out = db.sprint_burnup(conn, db.active_sprint(conn))
+        mine = next(c for c in out['cards'] if c['id'] == cid)
+        self.assertTrue(29 <= mine['minutes'] <= 31, mine)
+
+    def test_close_after_minutes_sets_close_at_and_it_shows_on_the_card(self):
+        cid = self.start_in_doing(0)
+        r = self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 90})
+        self.assertEqual(r.status_code, 200, r.data)
+        card = r.get_json()
+        want = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=90)
+        got = datetime.datetime.strptime(card['close_at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+        self.assertLess(abs((got - want).total_seconds()), 5)
+        self.assertEqual(self.get(f'/api/card/{cid}')['column'], 'doing')     # not due yet
+        board = self.get('/api/board')
+        self.assertEqual(next(k for col in board['columns'] for k in col['cards'] if k['id'] == cid)['close_at'], card['close_at'])
+
+    def test_the_close_is_stored_so_a_restart_cannot_lose_it(self):
+        cid = self.start_in_doing(0)
+        self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 10})
+        with db.read() as conn:
+            stored = conn.execute('SELECT close_at FROM cards WHERE id = ?', (cid,)).fetchone()['close_at']
+        self.assertIsNotNone(stored)
+        with db.write() as conn:        # ten minutes pass while the server is down; a fresh client reads
+            conn.execute('UPDATE cards SET close_at = ? WHERE id = ?', (self.iso(-1), cid))
+        self.assertEqual(perkan.app.test_client().get(f'/api/card/{cid}').get_json()['column'], 'done')
+
+    def test_workers_applying_the_same_close_write_one_history_row(self):
+        cid = self.start_in_doing(30)
+        with db.write() as conn:
+            conn.execute('UPDATE cards SET close_at = ? WHERE id = ?', (self.iso(-5), cid))
+        results = []
+        import threading
+        threads = [threading.Thread(target=lambda: results.append(perkan.close_due_cards())) for _ in range(4)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(sum(results), 1)
+        self.assertEqual(len([r for r in self.rows(cid) if r['to'] == 'done']), 1)
+        with db.write() as conn:
+            self.assertEqual(db.close_due(conn), 0)
+
+    def test_a_manual_move_before_close_at_clears_it(self):
+        cid = self.start_in_doing(0)
+        self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 30})
+        card = self.put(cid, column='todo')
+        self.assertNotIn('close_at', card)
+        self.assertNotIn('close_at', self.get(f'/api/card/{cid}'))
+
+    def test_a_move_can_schedule_a_new_close_in_the_same_request(self):
+        cid = self.start_in_doing(0)
+        self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 30})
+        card = self.put(cid, column='todo', close_after_minutes=5)
+        self.assertIn('close_at', card)
+        self.assertEqual(self.get(f'/api/card/{cid}')['column'], 'todo')
+
+    def test_a_reorder_in_the_same_column_keeps_the_schedule(self):
+        cid = self.start_in_doing(0)
+        self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 30})
+        card = self.put(cid, position=0)
+        self.assertIn('close_at', card)
+
+    def test_null_cancels(self):
+        cid = self.start_in_doing(0)
+        self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 30})
+        self.assertNotIn('close_at', self.put(cid, close_at=None))
+        self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 30})
+        self.assertNotIn('close_at', self.put(cid, close_after_minutes=''))
+
+    def test_bad_input_is_refused(self):
+        cid = self.start_in_doing(0)
+        for body in ({'close_after_minutes': 0}, {'close_after_minutes': -5}, {'close_after_minutes': 'soon'},
+                     {'close_after_minutes': True}, {'close_at': 'tomorrow'}, {'close_at': '2026-12-15 14:30'},
+                     {'close_at': self.iso(10), 'close_after_minutes': 10},
+                     {'close_at': '2000-01-01T00:00:00Z'}):       # before the card's previous column change
+            r = self.c.put(f'/api/card/{cid}', json=body)
+            self.assertEqual(r.status_code, 400, (body, r.data))
+        self.assertNotIn('close_at', self.get(f'/api/card/{cid}'))
+
+    def test_a_done_card_cannot_be_scheduled(self):
+        cid = self.start_in_doing(0)
+        self.put(cid, column='done')
+        self.assertEqual(self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 5}).status_code, 400)
+
+    def test_a_backlog_card_in_the_first_column_cannot_be_scheduled(self):
+        self.put('t1', sprint='backlog')
+        r = self.c.put('/api/card/t1', json={'close_after_minutes': 5})
+        self.assertEqual(r.status_code, 409, r.data)
+
+    def test_a_schedule_that_can_no_longer_be_applied_is_dropped_with_a_note(self):
+        cid = self.post(title='x', column='todo')['id']                         # in the active sprint
+        self.assertEqual(self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 5}).status_code, 200)
+        with db.write() as conn:
+            conn.execute("UPDATE cards SET sprint_id = NULL, close_at = ? WHERE id = ?", (self.iso(-1), cid))
+        card = self.get(f'/api/card/{cid}')
+        self.assertEqual(card['column'], 'todo')
+        self.assertNotIn('close_at', card)
+        self.assertIn('scheduled close', self.get(f'/api/card/{cid}/history')['notes'][-1]['text'])
+
+    def test_mcp_update_card_accepts_the_close_arguments(self):
+        import mcp_server
+        names = next(t for t in mcp_server.TOOLS if t[0] == 'update_card')
+        self.assertIn('close_at', json.dumps(names[2]))
+        self.assertIn('close_after_minutes', json.dumps(names[2]))
+
+    def test_the_card_survives_a_board_backup_round_trip_with_its_schedule(self):
+        cid = self.start_in_doing(0)
+        self.c.put(f'/api/card/{cid}', json={'close_after_minutes': 30})
+        card = self.get(f'/api/card/{cid}')
+        sanitized = perkan._sanitize_card(card)
+        self.assertEqual(sanitized['close_at'], card['close_at'])
 
 
 if __name__ == '__main__':
