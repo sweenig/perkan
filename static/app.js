@@ -356,7 +356,7 @@ function parseTagsInput(value) {
   return String(value || '').split(',').map(t => t.trim()).filter(Boolean);
 }
 
-function createCardElement(card, projectMap) {
+function createCardElement(card, projectMap, working) {
   const linkCount = Array.isArray(card.links) ? card.links.length : 0;
   const projectName = card.project || '';
   const assignee = card.assignee || '';
@@ -390,6 +390,7 @@ function createCardElement(card, projectMap) {
         ` : ''}
       </div>
       <div class="card-footer-right">
+        ${working ? `<button type="button" class="card-backdate" title="I started earlier: move this card's start back by some minutes" aria-label="Back-date the start of this card">⏪</button>` : ''}
         <a class="card-open" href="/card/${encodeURIComponent(card.id)}" draggable="false" title="Open as a page" aria-label="Open this card as a page">↗</a>
         <button type="button" class="card-toggle" title="${cardToggleLabel(truncated)}" aria-label="${cardToggleLabel(truncated)}">${expandIconSvg(truncated)}</button>
         <button class="edit" title="Edit card">✏️</button>
@@ -441,6 +442,21 @@ function createCardElement(card, projectMap) {
     draggedCardColumnId = null;
     hideDropZones();
   });
+
+  const backdateBtn = el.querySelector('.card-backdate');
+  if(backdateBtn){
+    backdateBtn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const answer = window.prompt('I started earlier. How many minutes before the recorded start should "' + card.title + '" start?', '');
+      if(answer === null || answer.trim() === '') return;
+      const minutes = Number(answer);
+      if(!isFinite(minutes) || minutes <= 0){ alert('Enter a number of minutes greater than 0.'); return; }
+      const res = await fetch('/api/card/' + encodeURIComponent(card.id) + '/backdate', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({minutes})});
+      if(!res.ok){ alert(await failMessage(res, 'Unable to back-date the card.')); return; }
+      render();
+    });
+  }
 
   el.querySelector('.card-toggle').addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -650,7 +666,7 @@ async function render(options = {}){
 
     const sortedCards = [...visibleCards].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     for(const card of sortedCards){
-      list.appendChild(createCardElement(card, projectMap));
+      list.appendChild(createCardElement(card, projectMap, !!col.counts_as_work));
     }
 
     colEl.appendChild(list);
@@ -1637,6 +1653,7 @@ cardModal.innerHTML = `
     <h2>New Task</h2>
     <div class="card-form">
       <label>Status: <select id="cardColumnSelect" class="modal-input"></select></label>
+      <label id="cardStartedAgoLabel" class="hidden" title="Back-dates the start so time already worked counts">Started minutes ago: <input id="cardStartedAgo" type="number" min="0" step="1" class="modal-input" placeholder="0 = now" /></label>
       <label>Project:</label>
       <div class="project-picker" data-project-input="cardProjectInput">
         <input id="cardProjectInput" class="modal-input project-input" placeholder="Select or type a project" autocomplete="off" />
@@ -1654,6 +1671,12 @@ cardModal.innerHTML = `
 document.body.appendChild(cardModal);
 registerProjectPicker('cardProjectInput');
 
+// "Started minutes ago" only makes sense for a card created in a column that counts as work.
+function syncStartedAgo(){
+  const col = ((latestBoard && latestBoard.columns) || []).find(c => c.id === document.getElementById('cardColumnSelect').value);
+  document.getElementById('cardStartedAgoLabel').classList.toggle('hidden', !(col && col.counts_as_work));
+}
+
 async function openCardModal(columnId){
   const modal = document.getElementById('cardModal');
   modal.dataset.column = columnId;
@@ -1667,6 +1690,9 @@ async function openCardModal(columnId){
     sel.appendChild(opt);
   });
   sel.value = columnId;
+  sel.onchange = syncStartedAgo;
+  document.getElementById('cardStartedAgo').value = '';
+  syncStartedAgo();
   const createProjectInput = document.getElementById('cardProjectInput');
   populateProjectInput(createProjectInput, '');
 
@@ -1704,7 +1730,11 @@ document.getElementById('cardAddBtn').addEventListener('click', async ()=>{
   const assignee = document.getElementById('cardAssigneeInput').value.trim();
   const project = document.getElementById('cardProjectInput').value;
   if(!title) return alert('title required');
-  await fetch('/api/card', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title, description, assignee, column, project})});
+  const body = {title, description, assignee, column, project};
+  const ago = document.getElementById('cardStartedAgo').value.trim();
+  if(ago !== '' && !document.getElementById('cardStartedAgoLabel').classList.contains('hidden')) body.started_ago_minutes = Number(ago);
+  const res = await fetch('/api/card', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!res.ok){ alert(await failMessage(res, 'Unable to create card.')); return; }
   closeCardModal();
   render();
 });
