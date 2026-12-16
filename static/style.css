@@ -82,41 +82,9 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 .col-add{position:absolute;right:8px;bottom:8px;width:34px;height:34px;border-radius:50%;border:0;background:#1f77b4;color:#fff;font-size:0;padding:0;background-image:linear-gradient(#fff,#fff),linear-gradient(#fff,#fff);background-size:14px 2px,2px 14px;background-position:center;background-repeat:no-repeat;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,0.2)}
 .col-add:active{transform:translateY(1px)}
 
-/* card modal form */
-#cardModal .modal-content input,#cardModal .modal-content textarea,#cardModal .modal-content select{width:100%;padding:8px;border:1px solid #555;border-radius:6px;margin-top:8px}
-#cardModal .modal-content textarea{min-height:80px;resize:vertical}
-#cardModal .modal-content .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
-
-/* edit card modal form */
-#cardEditModal .modal-content label{display:block;margin-top:12px;font-weight:600}
-#cardEditModal .modal-content input,#cardEditModal .modal-content textarea,#cardEditModal .modal-content select{width:100%;padding:8px;border:1px solid #555;border-radius:6px;margin-top:4px}
-#cardModal .modal-content input,#cardModal .modal-content textarea,#cardModal .modal-content select,
-#cardEditModal .modal-content input,#cardEditModal .modal-content textarea{box-sizing:border-box}
-#cardEditModal .modal-content textarea{min-height:80px;resize:vertical}
-#cardEditModal .modal-content{max-height:90vh;overflow-y:auto;box-sizing:border-box;padding-bottom:0}
-#cardEditModal .modal-content .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;position:sticky;bottom:0;background:#0f0f18;padding:10px 0 18px;z-index:1}
-#cardEditModal .timeline-list.notes-list{max-height:220px}
-.timeline-list .tl-edited{margin-left:8px;color:#b78ef5;font-size:11px}
-.timeline-list .note-tools{margin-left:8px;opacity:0;transition:opacity 0.15s ease}
-.timeline-list li:hover .note-tools,.timeline-list li:focus-within .note-tools{opacity:1}
-.timeline-list .note-tools button{border:0;background:transparent;cursor:pointer;font-size:12px;padding:0 3px;border-radius:4px}
-.timeline-list .note-tools button:hover{background:rgba(255,255,255,0.1)}
-.note-edit-area{display:block;width:100%;box-sizing:border-box;min-height:70px;margin-top:4px;padding:6px 8px;background:#0f0f18;color:#e6e8ee;border:1px solid #3a3a52;border-radius:6px;font:inherit}
-.note-edit-actions{margin-top:4px}
-.note-add{margin:4px 0 8px}
-.note-add-area{display:block;width:100%;box-sizing:border-box;min-height:48px;margin-bottom:4px;padding:6px 8px;background:#0f0f18;color:#e6e8ee;border:1px solid #3a3a52;border-radius:6px;font:inherit}
 .delete-btn{background-color:#d62728;color:#fff;border:0;padding:6px 12px;border-radius:4px;cursor:pointer}
 .delete-btn:hover{background-color:#b71c1c}
 
-.project-picker{position:relative;display:flex;align-items:center;gap:6px;margin-top:4px;width:100%}
-.project-picker input{flex:1}
-.project-picker-toggle{border:1px solid #563baf;background:#1b1033;color:#fff;padding:7px 10px;border-radius:6px;cursor:pointer;font-size:14px;line-height:1}
-.project-picker-toggle:hover{background:#24154b}
-.project-picker-dropdown{position:absolute;top:calc(100% + 4px);left:0;right:0;background:#131320;border:1px solid #563baf;border-radius:6px;max-height:220px;overflow:auto;z-index:15;box-shadow:0 10px 24px rgba(0,0,0,0.45)}
-.project-picker-dropdown.hidden{display:none}
-.project-option{display:block;width:100%;text-align:left;border:0;background:transparent;color:#f4f6f8;padding:8px 12px;cursor:pointer;font-size:14px}
-.project-option:hover,.project-option.match{background:rgba(183,142,245,0.18)}
-.project-option.empty{color:rgba(255,255,255,0.6);cursor:default}
 
 /* Settings modal */
 .modal{position:fixed;top:0;left:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;z-index:1000}
@@ -125,8 +93,6 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 .links-section{margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.08)}
 .links-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .links-header span{font-weight:600}
-#addLinkRowBtn{background:#2b2150;color:#fff;border:1px solid #563baf;padding:6px 12px;border-radius:6px;cursor:pointer}
-#addLinkRowBtn:hover{background:#3a2f6d}
 .link-rows{display:flex;flex-direction:column;gap:10px;margin-top:12px}
 .link-row{display:flex;gap:8px;align-items:center}
 .link-row input{padding:8px;border:1px solid #555;border-radius:6px;background:#1b1b25;color:#f4f6f8}
@@ -136,7 +102,6 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 .link-visit.disabled{pointer-events:none;opacity:0.4}
 .link-remove{background:#37214f;color:#fff;border:1px solid #6d4fb3;border-radius:6px;padding:6px 10px;cursor:pointer}
 .link-remove:hover{background:#4a2c6d}
-.link-hint{display:block;margin-top:8px;font-size:12px;color:rgba(255,255,255,0.6)}
 .link-rows:empty::after{content:'No links yet';color:rgba(255,255,255,0.6);font-size:14px}
 .modal-content{position:relative;background:#0f0f18;padding:18px;border-radius:8px;z-index:100;min-width:500px;max-width:80%;width:60%;border:2px solid transparent;box-shadow:0 12px 30px rgba(0,0,0,0.45)}
 .settings-tabs{display:flex;gap:8px;margin-top:12px}
@@ -145,7 +110,6 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 .settings-tab-panels{margin-top:16px}
 .settings-tab-panel{display:none}
 .settings-tab-panel.active{display:block}
-.tab-placeholder{margin:16px 0;color:rgba(255,255,255,0.7);font-style:italic}
 .columns-list{display:flex;flex-direction:column;gap:8px;margin:8px 0}
 .col-row{display:flex;gap:8px;align-items:center}
 .col-row input.col-title{flex:1;padding:6px;border:1px solid #555;border-radius:4px}
@@ -220,9 +184,6 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 
 /* List View Styles */
 body.list-view-page{min-height:100vh}
-.list-view-nav{display:flex;align-items:center;gap:8px}
-.nav-link{color:#b78ef5;text-decoration:none;font-weight:600;padding:6px 12px;border-radius:6px;transition:background 0.2s ease;white-space:nowrap;flex-shrink:0}
-.nav-link:hover{background:rgba(183,142,245,0.14)}
 
 .list-view{padding:20px;flex:1;overflow-y:auto;min-height:0}
 .list-empty-message{padding:40px 20px;text-align:center;color:#a0a4ad;font-size:16px}
@@ -265,22 +226,6 @@ a.list-edit-btn{display:inline-block;color:inherit;text-decoration:none}
 .list-drop-zone.dragover{background-color:rgba(183,142,245,0.2);border-color:#b78ef5}
 .list-drop-zone-cell{padding:16px 12px;text-align:center;color:rgba(183,142,245,0.7);font-size:13px;font-weight:600}
 
-.timeline-section{margin-top:12px;border-top:1px solid rgba(128,128,128,0.3);padding-top:8px}
-.timeline-header{font-weight:600;margin-bottom:4px}
-.timeline-dates{display:flex;gap:16px;font-size:13px;margin-bottom:6px}
-.timeline-list{list-style:none;margin:0;padding:0;font-size:12px;max-height:130px;overflow-y:auto}
-.timeline-list li{padding:2px 0}
-.timeline-list .tl-at{color:#9a9eab;margin-right:6px;font-variant-numeric:tabular-nums}
-.timeline-list .tl-src{margin-left:8px;color:#8a8e9b;font-size:11px}
-/* time in each column, inside the card modal's timeline */
-.timeline-times{margin:6px 0}
-.timeline-subheader{font-size:13px;font-weight:600;margin-bottom:2px}
-.timeline-subheader .tt-note{font-weight:400;font-size:11px;color:#8a8e9b;margin-left:6px}
-.timeline-time-list{list-style:none;margin:0 0 6px;padding:0;font-size:12px}
-.timeline-time-list li{display:flex;justify-content:space-between;gap:12px;padding:2px 0;border-bottom:1px solid rgba(128,128,128,0.15)}
-.timeline-time-list .tt-val{font-variant-numeric:tabular-nums}
-.timeline-time-list .tt-stays{color:#8a8e9b;font-size:11px}
-.timeline-time-list .tt-work{margin-left:6px;padding:0 6px;border-radius:8px;font-size:10px;color:#b78ef5;border:1px solid #3a3a4d}
 .card .card-age{font-size:12px;color:#c4c7d0;background:rgba(255,255,255,0.08);padding:2px 8px;border-radius:14px;font-weight:600;white-space:nowrap}
 .card .card-links + .card-age{margin-left:6px}
 /* Settings page */
@@ -292,7 +237,6 @@ a.list-edit-btn{display:inline-block;color:inherit;text-decoration:none}
 .card .card-meeting{font-size:16px;line-height:1;flex:none}
 .card .card-outlier{font-size:14px;line-height:1;flex:none;color:#b26a00}
 .card .card-closes{font-size:12px;color:#9ed0ff;font-weight:600;white-space:nowrap;margin-left:6px}
-.link-button{background:none;border:0;padding:0;color:#7fb0ff;cursor:pointer;font-size:inherit;text-decoration:underline}
 .card .card-added{font-size:12px;color:#ffd699;font-weight:600;white-space:nowrap;margin-left:6px}
 .work-week{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
 .work-day{display:flex;align-items:center;gap:8px}
@@ -337,10 +281,6 @@ a.list-edit-btn{display:inline-block;color:inherit;text-decoration:none}
 .nav-caret{color:#b78ef5;font-size:12px}
 .nav-menu .menu-flyout{right:auto;left:0}
 
-/* "Merge into…" panel under the edit-card modal's buttons (the card page has its own copy in card.css). */
-#cardEditModal .card-page-merge-panel { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .5rem; }
-#cardEditModal .card-page-merge-panel[hidden] { display: none; }
-#cardEditModal .card-page-merge-panel input[type=search] { flex: 1 1 14rem; }
 .card-form .hidden{display:none}
 
 /* Header burn-up thumbnail (burnup-mini.js): the slot is hidden until the active sprint's data arrives and
