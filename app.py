@@ -993,6 +993,33 @@ def delete_card_note(card_id, note_id):
     return jsonify({'id': card_id, 'deleted': note_id})
 
 
+@app.route('/api/card/<card_id>/links', methods=['POST', 'DELETE'])
+def card_link(card_id):
+    """POST adds one link (or updates the text of the one with the same url); DELETE removes one by url.
+    Only that link changes; the others are neither read nor resent. Returns the card's links."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    url = data.get('url')
+    url = url.strip() if isinstance(url, str) else ''
+    if not url:
+        return jsonify({'error': 'url required'}), 400
+    with db.write() as conn:
+        card, _column_id = db.get_card(conn, card_id)
+        if card is None:
+            return jsonify({'error': 'card not found'}), 404
+        if request.method == 'POST':
+            text = data.get('text')
+            text = text.strip() if isinstance(text, str) else ''
+            created = db.add_card_link(conn, card_id, url, text or url)
+            status = 201 if created else 200
+        else:
+            if not db.remove_card_link(conn, card_id, url):
+                return jsonify({'error': 'link not found on this card'}), 404
+            status = 200
+        links = db._links_for(conn, [card_id]).get(card_id, [])
+    return jsonify({'id': card_id, 'links': links}), status
+
+
 @app.route('/api/card/<card_id>', methods=['DELETE'])
 def delete_card(card_id):
     with db.write() as conn:

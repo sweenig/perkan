@@ -182,6 +182,14 @@ def _tool_delete_card_note(args):
     return _api('DELETE', f"/api/card/{args.get('id', '')}/notes/{args.get('note_id', '')}")
 
 
+def _tool_add_card_link(args):
+    return _api('POST', f"/api/card/{args.get('id', '')}/links", {'url': args.get('url'), 'text': args.get('text')})
+
+
+def _tool_remove_card_link(args):
+    return _api('DELETE', f"/api/card/{args.get('id', '')}/links", {'url': args.get('url')})
+
+
 def _tool_backdate_card(args):
     return _api('POST', f"/api/card/{args.get('id', '')}/backdate", {'minutes': args.get('minutes')})
 
@@ -325,7 +333,8 @@ TOOLS = [
                     "value; it works within the current column too. Pass an empty string for project/assignee to clear them. A card outside the active sprint cannot leave the first column (add it to the sprint first, or in the same call). "
                     "original_estimate, final_estimate and estimate_source change the card's estimates (whole minutes); the original is refused with 409 once the card has been in an active sprint, the final estimate stays editable. "
                     "When the move changes the card's column, started_ago_minutes (or at) back-dates it: say 'I actually started 18 minutes ago' and the time counts in work_minutes and the burn-up. "
-                    "close_at (or close_after_minutes) schedules an automatic close into the current done column, stamped at that time; the card then shows close_at until it closes.",
+                    "close_at (or close_after_minutes) schedules an automatic close into the current done column, stamped at that time; the card then shows close_at until it closes. "
+                    "'links' replaces the card's whole link list; for a single change use add_card_link or remove_card_link.",
      _obj({'id': _STR, 'title': _STR, 'description': _STR, 'column': dict(_STR, description='Destination column id, or "done" for the current done column.'),
            'position': {'type': 'integer', 'description': 'Index among the destination column\'s other cards (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': _STR, 'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
@@ -360,6 +369,15 @@ TOOLS = [
                          "('notes'). Returns the card id and the deleted note id.",
      _obj({'id': _STR, 'note_id': dict(_STR, description="The note's id (a number, from get_card_history).",
                                        type=['integer', 'string'])}, ['id', 'note_id']), _tool_delete_card_note),
+    ('add_card_link', "Add one link to a card without resending the others. A url already on the card keeps its "
+                      "place and only its text is updated (no duplicate). Returns the card id and its links. Use it "
+                      "instead of update_card's whole-list 'links' for a single addition.",
+     _obj({'id': _STR, 'url': dict(_STR, description='The link URL.'),
+           'text': dict(_STR, description='Link text; defaults to the URL.')}, ['id', 'url']), _tool_add_card_link),
+    ('remove_card_link', "Remove one link from a card by its url, leaving the others untouched. Returns the card id and "
+                         "its remaining links; an error (404) when the card has no link with that url.",
+     _obj({'id': _STR, 'url': dict(_STR, description='The URL of the link to remove.')}, ['id', 'url']),
+     _tool_remove_card_link),
     ('backdate_card', "Move the start of the card's current stay earlier by N minutes, for when work began before the card was "
                       "moved on the board. Shifts the latest column change back (marked source 'backdated') so work_minutes and the "
                       "burn-up count the extra time. Refused (400) if it would land before the card's previous column change.",
