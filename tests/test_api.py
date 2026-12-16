@@ -48,6 +48,8 @@ class Base(unittest.TestCase):
             conn.execute('DELETE FROM card_sprint_history')
             conn.execute('DELETE FROM card_notes')
             conn.execute('DELETE FROM sprints')
+            conn.execute("DELETE FROM settings WHERE key = 'working_calendar'")   # every test starts from the default calendar
+            conn.execute('DELETE FROM holidays')
             db.replace_board(conn, perkan._normalize_board(board_fixture()))
         self.c = perkan.app.test_client()
 
@@ -1780,7 +1782,6 @@ class BurnupTests(Base):
     def test_summary_days_are_working_days(self):
         week = [{'on': i < 5, 'start': '08:00', 'end': '16:30'} for i in range(7)]     # 8.5 h days, weekend off
         self.assertEqual(self.c.put('/api/settings/calendar', json={'week': week}).status_code, 200)
-        self.addCleanup(lambda: self.c.put('/api/settings/calendar', json={'week': [{'on': i < 5, 'start': '00:00', 'end': '24:00'} for i in range(7)]}))   # the setting outlives the test
         with db.read() as conn:
             out = db.sprint_burnup_summary(conn, now=self.NOW)
         self.assertEqual(out['day_minutes'], 510)
@@ -1788,7 +1789,6 @@ class BurnupTests(Base):
         self.assertGreater(out['total_days'], round(out['total_minutes'] / 1440, 2))
 
     def test_summary_days_can_use_an_hours_per_day_override(self):
-        self.addCleanup(lambda: self.c.put('/api/settings/calendar', json={'day_hours': None}))
         cal = self.c.put('/api/settings/calendar', json={'day_hours': '8'}).get_json()
         self.assertEqual(cal['day_hours'], 8.0)
         with db.read() as conn:
@@ -1869,9 +1869,6 @@ class WorkingCalendarTests(Base):
 
     def setUp(self):
         super().setUp()
-        with db.write() as conn:
-            conn.execute('DELETE FROM settings')
-            conn.execute('DELETE FROM holidays')
         self.c.put('/api/column/doing', json={'counts_as_work': True})
         with db.write() as conn:
             self.sid = db.create_sprint(conn, '2026-11-10', name='S', start_date='2026-11-05')
