@@ -297,10 +297,10 @@ _ESTIMATE_PROPS = {
                                          'Locked for good once the card has been in an active sprint: changing it then is refused (409).'},
     'final_estimate': {'type': ['integer', 'null'], 'minimum': 0,
                        'description': 'Revised estimate in whole minutes (null or empty clears it); editable at any time.'},
-    'estimate_source': {'type': 'string', 'enum': ['human', 'laya'],
-                        'description': "Who set final_estimate (default 'human'); cleared with the final estimate."}}
+    'estimate_source': {'type': 'string', 'enum': ['human', 'laya', 'ai'],
+                        'description': "Who set final_estimate (default 'human'): 'ai' for an estimate an agent wrote, so it can be told apart from yours; cleared with the final estimate."}}
 
-_CARD_ESTIMATES = (' Cards carry original_estimate and final_estimate (whole minutes), estimate_source (human or laya, '
+_CARD_ESTIMATES = (' Cards carry original_estimate and final_estimate (whole minutes), estimate_source (human, laya or ai, '
                    'for the final estimate), estimate (the working figure: the final estimate, else the original) and '
                    'original_locked (true once the card has been in an active sprint).')
 

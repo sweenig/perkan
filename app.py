@@ -34,7 +34,7 @@ DEFAULT_BOARD = {
 }
 
 
-ESTIMATE_SOURCES = ('human', 'laya')
+ESTIMATE_SOURCES = ('human', 'laya', 'ai')
 CLOSE_TICK_SECONDS = 30   # how often each worker looks for cards whose close_at has passed
 
 
@@ -70,7 +70,7 @@ def _apply_estimates(card, data):
                 card['original_estimate'] = new
     if 'estimate_source' in data and data['estimate_source'] not in (None, ''):
         if data['estimate_source'] not in ESTIMATE_SOURCES:
-            raise ValueError('estimate_source must be human or laya')
+            raise ValueError('estimate_source must be human, laya or ai')
     if 'final_estimate' in data:
         new = _estimate_minutes(data['final_estimate'])
         if new is None:

@@ -2966,6 +2966,30 @@ class CardEstimateTests(Base):
         self.assertEqual(self.put('t1', title='renamed')['estimate_source'], 'human')       # other edits keep it
         self.assertEqual(self.put('t1', final_estimate=40)['estimate_source'], 'human')     # a new value without a source
 
+    def test_estimate_source_ai_sits_beside_human_and_laya(self):
+        self.put('t1', final_estimate=30, estimate_source='ai')
+        self.put('t2', final_estimate=45)                                                   # by hand: still human
+        self.assertEqual(self.get('/api/card/t1')['estimate_source'], 'ai')
+        self.assertEqual(self.get('/api/card/t2')['estimate_source'], 'human')
+        cards = {c['id']: c for c in self.get('/api/cards')['cards']}
+        self.assertEqual((cards['t1']['estimate_source'], cards['t2']['estimate_source']), ('ai', 'human'))
+        r = self.try_put('t3', final_estimate=5, estimate_source='robot')
+        self.assertIn('human, laya or ai', r.get_json()['error'])
+        card = self.put('t1', final_estimate=None)                                          # cleared with the final estimate
+        self.assertNotIn('estimate_source', card)
+        self.assertEqual(self.post(title='new', final_estimate=20, estimate_source='ai')['estimate_source'], 'ai')
+        self.assertEqual(self.call('update_card', id='t3', final_estimate=15, estimate_source='ai')['estimate_source'], 'ai')
+        with db.write() as conn:
+            conn.execute("UPDATE cards SET estimate_source = 'ai' WHERE id = 't3'")
+        exported = self.c.get('/api/board/export').data
+        with db.write() as conn:
+            conn.execute("UPDATE cards SET final_estimate = NULL, estimate_source = NULL WHERE id = 't3'")
+        r = self.c.post('/api/board/import', data={'file': (io.BytesIO(exported), 'f.json'), 'mode': 'replace'},
+                        content_type='multipart/form-data')
+        self.assertEqual(r.status_code, 200, r.data)
+        card = self.get('/api/card/t3')
+        self.assertEqual((card['final_estimate'], card['estimate_source']), (15, 'ai'))
+
     def test_planned_sprint_card_is_still_editable(self):
         sid = self.start_sprint_with('t1')
         self.assertEqual(self.put('t1', original_estimate=60)['original_estimate'], 60)
