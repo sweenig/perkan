@@ -126,3 +126,13 @@ test('back-dating: the new-card form shows "Started minutes ago" only for a work
   assert.equal(label.classList.contains('hidden'), false);
   page.close();
 });
+
+test('an outlier card shows the warning badge in its card head; other cards do not', async () => {
+  const data = sampleData();
+  data.cards[0].outlier = true;
+  const page = await open('/', data);
+  const [first, second] = [...page.document.querySelectorAll('.card')];
+  assert.equal(first.querySelector('.card-head .card-outlier').getAttribute('aria-label'), 'Outlier');
+  assert.equal(second.querySelector('.card-outlier'), null);
+  page.close();
+});
