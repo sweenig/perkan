@@ -156,18 +156,8 @@ function render(data) {
   renderCards(data);
 }
 
-// x position (0..1) of an instant: each shown day is an equal band, placed by that band's exact start and end
-// (DST safe). An instant in a hidden stretch (a weekend, the night) sits at the edge between the bands around it.
-function xFraction(iso, bands) {
-  const t = Date.parse(iso);
-  const n = bands.length;
-  for (let i = 0; i < n; i++) {
-    const a = Date.parse(bands[i].start), b = Date.parse(bands[i].end);
-    if (t < a) return i / n;
-    if (t <= b) return (i + (t - a) / (b - a)) / n;
-  }
-  return 1;
-}
+// x position of an instant on the shown day bands: shared with the header thumbnail (burnup-mini.js)
+const { xFraction } = window.BurnupShared;
 
 // legend: only when cards were added mid-sprint (otherwise there is one series and nothing to tell apart)
 function renderLegend(data) {

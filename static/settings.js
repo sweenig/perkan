@@ -418,6 +418,8 @@ function renderHolidays(holidays){
   });
 }
 
+const workMinutes = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+
 async function renderWorkingTime(){
   const cal = await workApi('/api/settings/calendar');
   const box = document.getElementById('workWeek');
@@ -433,6 +435,12 @@ async function renderWorkingTime(){
     box.appendChild(row);
   });
   document.getElementById('workHideDefault').checked = cal.hide_non_working;
+  const hours = document.getElementById('workDayHours');
+  hours.value = cal.day_hours === null ? '' : cal.day_hours;
+  const lens = cal.week.filter((d) => d.on).map((d) => workMinutes(d.end) - workMinutes(d.start));
+  const avg = lens.length ? lens.reduce((a, b) => a + b, 0) / lens.length / 60 : 24;
+  hours.placeholder = String(Math.round(avg * 100) / 100);
+  document.getElementById('workDayHoursNote').textContent = 'Leave empty to use the working week above: its average day is ' + hours.placeholder + ' h. Lunch breaks are not taken out, so enter fewer hours to exclude them. Only the thumbnail uses this; the burn-up page keeps showing hours.';
   renderHolidays(cal.holidays);
 }
 
@@ -445,7 +453,7 @@ async function saveWorkingTime(){
             end: (end.dataset.full === 'true' && end.value === '23:59') ? '24:00' : (end.value || '24:00')};
   });
   try {
-    await workApi('/api/settings/calendar', 'PUT', {week, hide_non_working: document.getElementById('workHideDefault').checked});
+    await workApi('/api/settings/calendar', 'PUT', {week, hide_non_working: document.getElementById('workHideDefault').checked, day_hours: document.getElementById('workDayHours').value});
     await renderWorkingTime();
     saved.textContent = 'Saved.';
   } catch(err){
