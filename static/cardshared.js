@@ -25,7 +25,7 @@ const PerkanCard = (function () {
 
   // The PUT body for a card form. `v` holds the raw form values; only what changed is sent for the estimates
   // and the close, so an untouched field never overwrites a newer value (or hits the locked original).
-  //   v: {title, description, project, assignee, tags (text), meeting, links,
+  //   v: {title, description, project, assignee, tags (text), meeting, outlier, outlierInitial, links,
   //       original, originalInitial, originalLocked, final, finalInitial,
   //       closeAfter (text), cancelClose}
   function saveBody(v) {
@@ -33,6 +33,7 @@ const PerkanCard = (function () {
       title: v.title, description: v.description, project: v.project, assignee: v.assignee,
       meeting: !!v.meeting, links: v.links, tags: parseTags(v.tags),
     };
+    if (!!v.outlier !== !!v.outlierInitial) body.outlier = !!v.outlier;   // only a changed flag is sent, so a stale form never overwrites it
     if (!v.originalLocked && String(v.original) !== String(v.originalInitial)) body.original_estimate = minutesOf(v.original);
     if (String(v.final) !== String(v.finalInitial)) body.final_estimate = minutesOf(v.final);
     if (String(v.closeAfter).trim() !== '') body.close_after_minutes = Number(v.closeAfter);

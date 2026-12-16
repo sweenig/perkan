@@ -367,6 +367,7 @@ function createCardElement(card, projectMap, working) {
   el.innerHTML = `
     <div class="card-head">
       ${card.meeting ? `<div class="card-meeting" title="This card is a meeting on the calendar" aria-label="Meeting">📅</div>` : ''}
+      ${card.outlier ? `<div class="card-outlier" title="Outlier: its minutes worked are skipped in estimates" aria-label="Outlier">⚠</div>` : ''}
       <div class="card-title">${escapeHtml(card.title)}</div>
     </div>
     <div class="card-desc">${escapeHtmlWithBr(card.description || '')}</div>
@@ -985,6 +986,7 @@ cardEditModal.innerHTML = `
       <input id="editCardCloseAfter" class="modal-input" type="number" min="1" step="1" placeholder="Minutes (optional): close the card automatically" />
       <small id="editCardCloseHint" class="link-hint" style="display:none"><span id="editCardCloseAt"></span> <button type="button" id="editCardCloseCancel" class="link-button">Cancel</button></small>
       <label class="meeting-check"><input type="checkbox" id="editCardMeeting" /> Is a meeting on the calendar</label>
+      <label class="meeting-check" title="The minutes worked on this card are known to be wrong: estimate statistics skip it"><input type="checkbox" id="editCardOutlier" /> Outlier: skip its minutes worked in estimates</label>
       <label>Description:</label>
       <textarea id="editCardDesc" placeholder="Description (optional)"></textarea>
       <div id="editCardTimeline" class="timeline-section" style="display:none"></div>
@@ -1175,6 +1177,8 @@ async function openCardEditModal(card, isNew = false){
   document.getElementById('editCardDesc').value = card.description || '';
   document.getElementById('editCardAssignee').value = card.assignee || '';
   document.getElementById('editCardMeeting').checked = !!card.meeting;
+  document.getElementById('editCardOutlier').checked = !!card.outlier;
+  document.getElementById('editCardOutlier').dataset.initial = card.outlier ? '1' : '';
   const origInput = document.getElementById('editCardOriginalEstimate');
   origInput.value = card.original_estimate == null ? '' : card.original_estimate;
   origInput.disabled = !!card.original_locked;
@@ -1299,6 +1303,8 @@ function editCardValues(){
     project: document.getElementById('editCardProject').value,
     tags: document.getElementById('editCardTags').value,
     meeting: document.getElementById('editCardMeeting').checked,
+    outlier: document.getElementById('editCardOutlier').checked,
+    outlierInitial: !!document.getElementById('editCardOutlier').dataset.initial,
     links: collectLinkRows(),
     original: orig.value, originalInitial: orig.dataset.initial, originalLocked: orig.disabled,
     final: fin.value, finalInitial: fin.dataset.initial,

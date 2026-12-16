@@ -281,6 +281,12 @@ function cardRow(card, closed) {
     m.setAttribute('aria-label', 'Meeting');
     titleEl.append(m, ' ');
   }
+  if (card.outlier) {
+    const o = el('span', 'card-outlier', '⚠');
+    o.title = 'Outlier: its minutes worked are skipped in estimates';
+    o.setAttribute('aria-label', 'Outlier');
+    titleEl.append(o, ' ');
+  }
   titleEl.append(card.title);
   li.append(titleEl);
   (card.tags || []).forEach((t) => li.appendChild(el('span', 'tag-chip', t)));
