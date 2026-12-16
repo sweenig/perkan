@@ -3,6 +3,8 @@
 {% macro toggle(id, icon, label, on_by_default=True) -%}
 <button type="button" id="{{ id }}" class="menu-item menu-switch{% if on_by_default %} on{% endif %}" role="menuitemcheckbox" aria-checked="{{ 'true' if on_by_default else 'false' }}" aria-label="{{ label }}"><span class="mi-icon">{{ icon }}</span><span class="mi-text">{{ label }}</span><span class="mi-track" aria-hidden="true"></span></button>
 {%- endmacro %}
+<a id="buMini" class="bu-mini" href="/burnup" hidden><svg viewBox="0 0 120 32" width="120" height="32" role="img" aria-hidden="true"></svg><span class="bu-mini-total"></span></a>
+<script src="/static/burnup-mini.js"></script>
 <div class="menu" id="mainMenu">
   <button type="button" id="menuBtn" class="menu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="menuFlyout" title="Menu" aria-label="Menu">☰</button>
   <div class="menu-flyout" id="menuFlyout">

@@ -1219,6 +1219,14 @@ def get_sprint(sprint_id):
     return jsonify(sprint)
 
 
+@app.route('/api/sprint/active/burnup/summary', methods=['GET'])
+def active_burnup_summary():
+    """The active sprint's burn-up line for the header thumbnail (points, bands, total minutes and days).
+    200 with sprint null when no sprint is active. See db.sprint_burnup_summary."""
+    with db.read() as conn:
+        return jsonify(db.sprint_burnup_summary(conn))
+
+
 @app.route('/api/sprint/<sprint_id>/burnup', methods=['GET'])
 def sprint_burnup(sprint_id):
     """Cumulative minutes spent on a sprint's cards (sprint id, or "active"); ?step=day (default) or hour;
@@ -1267,18 +1275,20 @@ def _calendar_payload(conn):
 
 @app.route('/api/settings/calendar', methods=['GET'])
 def get_calendar():
-    """The working calendar: week (7 days, Monday first, each {day, on, start, end}), hide_non_working, holidays."""
+    """The working calendar: week (7 days, Monday first, each {day, on, start, end}), hide_non_working, day_hours (thumbnail override or null), holidays."""
     with db.read() as conn:
         return jsonify(_calendar_payload(conn))
 
 
 @app.route('/api/settings/calendar', methods=['PUT'])
 def put_calendar():
-    """Body: week and/or hide_non_working (whichever is given is saved)."""
+    """Body: week, hide_non_working and/or day_hours (whichever is given is saved). day_hours is the hours per
+    workday the header burn-up thumbnail divides by; null or "" goes back to the working week's average day."""
     data = request.get_json() or {}
     with db.write() as conn:
         try:
-            db.set_calendar(conn, week=data.get('week'), hide_non_working=data.get('hide_non_working'))
+            db.set_calendar(conn, week=data.get('week'), hide_non_working=data.get('hide_non_working'),
+                            **({'day_hours': data['day_hours']} if 'day_hours' in data else {}))
         except db.SprintError as err:
             return jsonify({'error': str(err)}), err.status
         return jsonify(_calendar_payload(conn))

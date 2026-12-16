@@ -1746,6 +1746,54 @@ class BurnupTests(Base):
             conn.execute("UPDATE sprints SET started_at = NULL WHERE id = ?", (self.sid,))
         self.assertEqual(self.burnup()['added_minutes'], 0)        # no start moment: nothing can be "after" it
 
+    def test_summary_for_the_header_thumbnail(self):
+        full = self.burnup()
+        with db.read() as conn:
+            out = db.sprint_burnup_summary(conn, now=self.NOW)
+        self.assertEqual(out['sprint'], {'id': self.sid, 'name': 'S', 'start_date': '2026-11-02', 'end_date': '2026-11-06'})
+        self.assertEqual([m for _, m in out['points']], [p['minutes'] for p in full['points']])
+        self.assertEqual([a for a, _ in out['points']], [p['at'] for p in full['points']])
+        self.assertEqual(out['total_minutes'], 4500)
+        self.assertEqual((out['day_minutes'], out['total_days']), (1440, round(4500 / 1440, 2)))   # no working week set: 24 h days, a float
+        self.assertEqual(len(out['bands']), len(full['bands']))
+        self.assertNotIn('cards', out)                                       # nothing per card: that is what makes it light
+
+    def test_summary_days_are_working_days(self):
+        week = [{'on': i < 5, 'start': '08:00', 'end': '16:30'} for i in range(7)]     # 8.5 h days, weekend off
+        self.assertEqual(self.c.put('/api/settings/calendar', json={'week': week}).status_code, 200)
+        self.addCleanup(lambda: self.c.put('/api/settings/calendar', json={'week': [{'on': i < 5, 'start': '00:00', 'end': '24:00'} for i in range(7)]}))   # the setting outlives the test
+        with db.read() as conn:
+            out = db.sprint_burnup_summary(conn, now=self.NOW)
+        self.assertEqual(out['day_minutes'], 510)
+        self.assertEqual(out['total_days'], round(out['total_minutes'] / 510, 2))
+        self.assertGreater(out['total_days'], round(out['total_minutes'] / 1440, 2))
+
+    def test_summary_days_can_use_an_hours_per_day_override(self):
+        self.addCleanup(lambda: self.c.put('/api/settings/calendar', json={'day_hours': None}))
+        cal = self.c.put('/api/settings/calendar', json={'day_hours': '8'}).get_json()
+        self.assertEqual(cal['day_hours'], 8.0)
+        with db.read() as conn:
+            out = db.sprint_burnup_summary(conn, now=self.NOW)
+        self.assertEqual((out['day_minutes'], out['total_days']), (480, round(4500 / 480, 2)))
+        self.assertEqual(self.c.put('/api/settings/calendar', json={'hide_non_working': True}).get_json()['day_hours'], 8.0)   # kept when not sent
+        self.c.put('/api/settings/calendar', json={'hide_non_working': False})
+        self.assertIsNone(self.c.put('/api/settings/calendar', json={'day_hours': ''}).get_json()['day_hours'])       # empty: back to the calculation
+        with db.read() as conn:
+            self.assertEqual(db.sprint_burnup_summary(conn, now=self.NOW)['day_minutes'], 1440)
+        for bad in ('abc', 0, -1, 25, True):
+            self.assertEqual(self.c.put('/api/settings/calendar', json={'day_hours': bad}).status_code, 400, bad)
+
+    def test_summary_without_an_active_sprint_is_not_an_error(self):
+        with db.write() as conn:
+            conn.execute("UPDATE sprints SET state = 'closed', closed_at = '2026-11-05T00:00:00Z' WHERE id = ?", (self.sid,))
+        out = self.get('/api/sprint/active/burnup/summary')
+        self.assertEqual((out['sprint'], out['points'], out['total_minutes'], out['total_days']), (None, [], 0, 0.0))
+
+    def test_summary_route_shape(self):
+        out = self.get('/api/sprint/active/burnup/summary')
+        self.assertEqual(out['sprint']['id'], self.sid)
+        self.assertEqual(out['total_days'], round(out['total_minutes'] / out['day_minutes'], 2))
+
     def test_no_work_column_says_so(self):
         self.c.put('/api/column/doing', json={'counts_as_work': False})
         out = self.burnup()
@@ -2237,7 +2285,7 @@ class PageTests(Base):
         hrefs = ('href="/"', 'href="/list"', 'href="/sprints"', 'href="/burnup"', 'href="/projectsummary"')
         for url, label in labels.items():
             head = self.c.get(url).data.decode().split('</header>')[0]
-            nav = head[head.index('id="navMenu"'):head.index('id="mainMenu"')]
+            nav = head[head.index('id="navMenu"'):head.index('id="mainMenu"')].split('id="buMini"')[0]   # not the header thumbnail
             self.assertLess(head.index('id="navBtn"'), head.index('id="menuBtn"'), url)
             self.assertIn('<span class="nav-current">%s</span>' % label, nav, url)
             for href in hrefs:
@@ -2247,6 +2295,14 @@ class PageTests(Base):
             self.assertEqual(active, 0 if label in ('Settings', 'Card') else 1, url)
             if active:
                 self.assertRegex(nav, r'menu-item active"[^>]*aria-current="page"[^>]*><span class="mi-icon">[^<]*</span><span class="mi-text">%s</span>' % label)
+
+    def test_every_page_header_has_the_burnup_thumbnail_linking_to_the_burnup_page(self):
+        for url in ('/', '/list', '/sprints', '/burnup', '/projectsummary', '/settings', '/card/x'):
+            head = self.c.get(url).data.decode().split('</header>')[0]
+            self.assertRegex(head, r'<a id="buMini" class="bu-mini" href="/burnup" hidden>', url)       # hidden until there is data
+            self.assertIn('/static/burnup-mini.js', head, url)
+            self.assertLess(head.index('id="buMini"'), head.index('id="mainMenu"'), url)
+        self.assertEqual(self.c.get('/static/burnup-mini.js').status_code, 200)
 
     def test_menu_filters_are_labelled_switches_on_the_right(self):
         # Behaviour (what on and off do) is tested in jsdom, tests/js/sprints.test.js; this checks the rendered markup.

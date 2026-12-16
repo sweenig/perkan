@@ -1253,24 +1253,83 @@ def is_true(value):
     return bool(value)
 
 
+MINUTES_PER_DAY = 1440
+
+
+def working_day_minutes(calendar):
+    """Length of an average working day in minutes: the mean of (end - start) over the days switched on in the
+    working week (Settings > Working time). 1440 when no day is on."""
+    lengths = [_hhmm_minutes(d['end'], 'end') - _hhmm_minutes(d['start'], 'start') for d in calendar['week'] if d['on']]
+    return round(sum(lengths) / len(lengths)) if lengths else MINUTES_PER_DAY
+
+
+def sprint_burnup_summary(conn, now=None):
+    """The active sprint's burn-up cut down for the header thumbnail: no per-card rows, just what the line needs.
+
+    {'sprint': {id, name, start_date, end_date} or None, 'points': [[at, minutes], ...], 'bands': [{start, end}],
+    'total_minutes', 'total_days', 'as_of'}. total_days is total_minutes divided by day_minutes: the Settings >
+    Working time hours-per-day override if set, else the working week's average day (24 h until the week is set);
+    concurrent cards add up. Rounded to two decimals. No active sprint, or one that has
+    no start date yet, gives sprint None and empty lists, never an error."""
+    sid = active_sprint(conn)
+    empty = {'sprint': None, 'points': [], 'bands': [], 'total_minutes': 0, 'total_days': 0.0, 'day_minutes': MINUTES_PER_DAY, 'as_of': _iso(now or datetime.now(timezone.utc))}
+    if sid is None:
+        return empty
+    cal = get_calendar(conn)
+    day_minutes = round(cal['day_hours'] * 60) if cal['day_hours'] else working_day_minutes(cal)
+    empty['day_minutes'] = day_minutes
+    full = sprint_burnup(conn, sid, now=now, step='day')
+    if not full['points']:
+        return empty
+    sp = full['sprint']
+    return {'sprint': {k: sp[k] for k in ('id', 'name', 'start_date', 'end_date')},
+            'points': [[p['at'], p['minutes']] for p in full['points']],
+            'bands': [{'start': b['start'], 'end': b['end']} for b in full['bands']],
+            'total_minutes': full['total_minutes'],
+            'total_days': round(full['total_minutes'] / day_minutes, 2),
+            'day_minutes': day_minutes,
+            'as_of': full['as_of']}
+
+
 def get_calendar(conn):
-    """{'week': [{day, on, start, end} x7, Monday first], 'hide_non_working': bool}. Defaults to Mon-Fri,
-    00:00-24:00, nothing hidden, so nothing changes until the settings are used."""
-    out = {'week': _default_week(), 'hide_non_working': False}
+    """{'week': [{day, on, start, end} x7, Monday first], 'hide_non_working': bool, 'day_hours': hours or None}.
+    Defaults to Mon-Fri, 00:00-24:00, nothing hidden, so nothing changes until the settings are used. day_hours
+    is the override for the header thumbnail's days (None: use the working week's average day)."""
+    out = {'week': _default_week(), 'hide_non_working': False, 'day_hours': None}
     row = conn.execute("SELECT value FROM settings WHERE key = 'working_calendar'").fetchone()
     if row:
         try:
             saved = json.loads(row['value'])
             out['week'] = _clean_week(saved['week'])
             out['hide_non_working'] = bool(saved.get('hide_non_working'))
+            out['day_hours'] = _clean_day_hours(saved.get('day_hours'))
         except (ValueError, KeyError, TypeError):
             logger.warning('Ignoring unreadable working_calendar setting')
     return out
 
 
-def set_calendar(conn, week=None, hide_non_working=None):
-    """Save the working week and/or the hide-by-default flag (whichever is given); returns get_calendar."""
+def _clean_day_hours(value):
+    """Hours per workday for the thumbnail override: None (or '') clears it; otherwise a number above 0 and up to 24."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    try:
+        hours = float(value)
+    except (TypeError, ValueError):
+        raise SprintError('day_hours must be a number of hours, or empty to use the working week')
+    if isinstance(value, bool) or not 0 < hours <= 24:
+        raise SprintError('day_hours must be above 0 and at most 24')
+    return round(hours, 2)
+
+
+_UNSET = object()
+
+
+def set_calendar(conn, week=None, hide_non_working=None, day_hours=_UNSET):
+    """Save the working week, the hide-by-default flag and/or the thumbnail's hours per day (whichever is given;
+    day_hours None or '' clears the override); returns get_calendar."""
     cur = get_calendar(conn)
+    if day_hours is not _UNSET:
+        cur['day_hours'] = _clean_day_hours(day_hours)
     if week is not None:
         cur['week'] = _clean_week(week)
     if hide_non_working is not None:

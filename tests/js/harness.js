@@ -38,6 +38,7 @@ async function openPage(name, url, data, opts = {}) {
     if (p.pathname === '/api/columns') return { columns: page.data.columns };
     if (p.pathname === '/api/cards') return { cards: page.data.cards };
     if (p.pathname === '/api/projects') return { projects: page.data.projects };
+    if (p.pathname === '/api/sprint/active/burnup/summary') return page.data.summary || { sprint: null, points: [], bands: [], total_minutes: 0, total_days: 0 };   // the header thumbnail
     if (p.pathname === '/api/board') return boardOf(page.data);     // the board and list pages
     if (opts.routes && opts.routes[p.pathname]) return opts.routes[p.pathname](p, page.data);   // a page's own endpoints
     throw new Error('unexpected request ' + u);

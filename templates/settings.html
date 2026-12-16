@@ -50,6 +50,11 @@
                   <input id="workHideDefault" type="checkbox" />
                   Hide non-working time on the burn-up by default
                 </label>
+                <label class="work-day-hours">
+                  Hours in a workday for the header burn-up thumbnail
+                  <input id="workDayHours" type="number" min="0.5" max="24" step="0.25" inputmode="decimal" />
+                </label>
+                <p id="workDayHoursNote" class="work-saved"></p>
                 <div class="import-actions">
                   <button type="button" id="workSaveBtn">Save</button>
                   <span id="workSaved" class="work-saved" role="status"></span>
