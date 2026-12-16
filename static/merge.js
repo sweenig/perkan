@@ -22,21 +22,49 @@
     search.type = 'search';
     search.placeholder = 'Find a card in the same column to merge this one into…';
     search.setAttribute('aria-label', 'Target card search');
-    const pick = el('select');
-    pick.setAttribute('aria-label', 'Target card');
+    const list = el('div', 'card-page-merge-results');
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Matching cards');
     const go = el('button', 'card-page-save', 'Merge');
     go.type = 'button';
     go.disabled = true;
     const msg = el('span', 'card-page-msg');
-    panel.append(search, pick, go, msg);
+    panel.append(search, list, go, msg);
     button.addEventListener('click', () => { panel.hidden = !panel.hidden; if (!panel.hidden) search.focus(); });
 
+    const PAGE = 5;
     let timer = null;
+    let matches = [];
+    let shown = PAGE;
+    let selected = '';
+    // Draws up to `shown` matches as clickable rows; clicking one selects it and enables Merge.
+    const render = () => {
+      list.innerHTML = '';
+      matches.slice(0, shown).forEach((c) => {
+        const row = el('button', 'card-page-merge-result' + (c.id === selected ? ' selected' : ''), c.title);
+        row.type = 'button';
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', c.id === selected ? 'true' : 'false');
+        row.title = c.title + ' (' + c.id.slice(0, 8) + ')';
+        row.addEventListener('click', () => { selected = c.id; go.disabled = false; render(); });
+        list.appendChild(row);
+      });
+      if (matches.length > shown) {
+        const more = el('button', 'card-page-merge-more', 'Show more results (' + (matches.length - shown) + ' more)');
+        more.type = 'button';
+        more.addEventListener('click', () => { shown += PAGE; render(); });
+        list.appendChild(more);
+      }
+    };
+
     search.addEventListener('input', () => {
       clearTimeout(timer);
       timer = setTimeout(async () => {
         const q = search.value.trim();
-        pick.innerHTML = '';
+        matches = [];
+        shown = PAGE;
+        selected = '';
+        render();
         go.disabled = true;
         msg.className = 'card-page-msg';
         msg.textContent = '';
@@ -47,19 +75,15 @@
           const res = await fetch(url);
           if (!res.ok) throw new Error(res.statusText);
           const data = await res.json();
-          (data.cards || []).filter((c) => c.id !== cardId).forEach((c) => {
-            const o = el('option', '', c.title + ' (' + c.id.slice(0, 8) + ')');
-            o.value = c.id;
-            pick.appendChild(o);
-          });
-          go.disabled = !pick.children.length;
-          if (!pick.children.length) msg.textContent = 'No other card in this column matches.';
+          matches = (data.cards || []).filter((c) => c.id !== cardId);
+          render();
+          if (!matches.length) msg.textContent = 'No other card in this column matches.';
         } catch (err) { msg.className = 'card-page-msg error'; msg.textContent = 'Search failed: ' + err.message; }
       }, 250);
     });
 
     go.addEventListener('click', async () => {
-      const target = pick.value;
+      const target = selected;
       if (!target) return;
       go.disabled = true;
       msg.className = 'card-page-msg';

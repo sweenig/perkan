@@ -26,7 +26,12 @@ test('board: the actions dialog has "Merge into…", and its search is limited t
   assert.equal(urls.length, 1);
   assert.match(urls[0], /[?&]column=todo(&|$)/);
   // the source card itself is never offered
-  assert.deepEqual([...panel.querySelectorAll('option')].map((o) => o.value), ['c2']);
+  const rows = [...panel.querySelectorAll('.card-page-merge-result')];
+  assert.equal(rows.length, 1);
+  assert.equal(panel.querySelector('button.card-page-save').disabled, true, 'Merge waits for a pick');
+  rows[0].click();
+  assert.equal(panel.querySelector('button.card-page-save').disabled, false, 'clicking a result enables Merge');
+  assert.ok(panel.querySelector('.card-page-merge-result.selected'));
   page.close();
 });
 
@@ -57,5 +62,26 @@ test('card page: the merge search is limited to the card\'s column', async () =>
   page.document.querySelector('.card-page-merge').click();
   await type(page, page.document.querySelector('.card-page-merge-panel input[type=search]'), 'card');
   assert.match(searchUrls(page)[0], /[?&]column=todo(&|$)/);
+  page.close();
+});
+
+test('merge search: five results show first, "Show more results" reveals the rest', async () => {
+  const data = sampleData();
+  const base = data.cards[0];
+  // twelve more cards in the first card's column; /api/cards answers with all of them
+  data.cards = data.cards.concat(Array.from({ length: 12 }, (_, i) => ({ ...base, id: 'x' + i + '-0000000', title: 'Match ' + i })));
+  const page = await openPage('board', '/', data);
+  await page.run("openCardActions(latestBoard.columns[0].cards[0])");
+  page.document.getElementById('cardActionMerge').click();
+  const panel = page.document.querySelector('#cardActionsModal .card-page-merge-panel');
+  await type(page, panel.querySelector('input[type=search]'), 'match');
+  assert.equal(panel.querySelectorAll('.card-page-merge-result').length, 5);
+  const more = panel.querySelector('.card-page-merge-more');
+  assert.match(more.textContent, /8 more/);
+  more.click();
+  assert.equal(panel.querySelectorAll('.card-page-merge-result').length, 10);
+  panel.querySelector('.card-page-merge-more').click();
+  assert.equal(panel.querySelectorAll('.card-page-merge-result').length, 13);   // the 12 plus the sample's other card; the source is left out
+  assert.equal(panel.querySelector('.card-page-merge-more'), null);
   page.close();
 });
