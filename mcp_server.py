@@ -214,7 +214,9 @@ def _tool_similar_cards(args):
 
 
 def _tool_get_card_stats(args):
-    return _api('GET', _with_query('/api/stats', args, ['project', 'sprint', 'created_since', 'completed_since', 'cards']))
+    if isinstance(args.get('fields'), list):
+        args = dict(args, fields=','.join(str(f) for f in args['fields']))
+    return _api('GET', _with_query('/api/stats', args, ['project', 'sprint', 'created_since', 'completed_since', 'cards', 'fields', 'compact']))
 
 
 def _tool_merge_cards(args):
@@ -418,8 +420,8 @@ TOOLS = [
                        '(e.g. how long cards have been in Burn-In). Also returns by_project summaries and '
                        'open_by_column. A metric is missing for a card when a timestamp it needs was never '
                        'recorded (cards from before history). Cards carry created_at, started_at, completed_at '
-                       'and column_since in list_cards and get_board too. Cards that have an estimate also carry work_minutes '
-                       'and original_error / final_error (worked divided by the estimate: 1 = on target, above 1 it took '
+                       'and column_since in list_cards and get_board too. Every card with known history carries work_minutes (the same figure as the card page), and cards that have an estimate also carry '
+                       'original_error / final_error (worked divided by the estimate: 1 = on target, above 1 it took '
                        'longer; missing when there is no estimate or no worked time). summary and each by_project entry '
                        'have estimate_error {original, final}, each {cards, estimated_minutes, worked_minutes, ratio}, '
                        'counting only cards with that estimate and worked time (unestimated cards are left out, not zero), and skipping cards flagged as outliers (outlier: true); excluded_outliers says how many estimated cards with worked time were skipped.',
@@ -430,7 +432,14 @@ TOOLS = [
                                                     'and the lead/work time summaries of completed cards.'),
            'created_since': dict(_STR, description='Only cards created on/after this date (yyyy-mm-dd).'),
            'completed_since': dict(_STR, description='Only cards completed on/after this date (yyyy-mm-dd).'),
-           'cards': {'type': 'boolean', 'description': 'false returns summaries only (default true).'}}),
+           'cards': {'type': 'boolean', 'description': 'false returns summaries only (default true).'},
+           'fields': {'type': 'array', 'items': _STR, 'description': 'Keep only these keys on each card (id is always kept), e.g. '
+                      '["title", "project", "completed_at", "work_minutes", "final_estimate"]. A 250-card list in full is over '
+                      '130,000 characters; with a handful of fields it is much shorter. Summaries are unaffected.'},
+           'compact': {'type': 'boolean', 'description': 'true returns only {as_of, fields, rows}: one array per card, in the order of '
+                       'fields (default id, project, completed_at, work_minutes, original_estimate, final_estimate), and no summaries. '
+                       'The shortest form: about 90 characters a card, so a 300-card list fits in a tool result. Use cards=false for '
+                       'the summaries alone.'}}),
      _tool_get_card_stats),
     ('merge_cards', "Merge a duplicate card (source) into another card (target) without losing its data. The target "
                     "survives with its own title, project, column, sprint and estimates; it gains the source's "

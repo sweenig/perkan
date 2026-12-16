@@ -2547,6 +2547,63 @@ class ProjectSummaryTests(Base):
         self.assertEqual(alpha['original']['ratio'], 1.4)
         self.assertEqual(stats['by_project']['Beta']['estimate_error']['final']['cards'], 0)
 
+    def test_stats_cards_carry_work_minutes_with_or_without_an_estimate(self):
+        self.estimate(**{self.a: (300, 600)})
+        with db.read() as conn:
+            stats = db.card_stats(conn, now='2026-11-20T12:00:00Z')
+            plain = [r for r in stats['cards'] if 'original_estimate' not in r and 'final_estimate' not in r]
+            self.assertTrue(plain)
+            for r in stats['cards']:
+                worked = db.card_time_in_columns(conn, r['id'])
+                self.assertEqual(r.get('work_minutes'), worked['work_minutes'] if worked['known'] else None, r['id'])
+        self.assertTrue(any('work_minutes' in r for r in plain))           # an unestimated card carries it too
+        self.assertNotIn('original_error', plain[0])
+
+    def test_stats_estimate_summaries_ignore_the_extra_work_minutes(self):
+        self.estimate(**{self.a: (300, 600), self.b: (None, 30)})
+        with db.read() as conn:
+            full = db.card_stats(conn, now='2026-11-20T12:00:00Z')
+        self.assertEqual(full['summary']['estimate_error']['final'],
+                         {'cards': 2, 'estimated_minutes': 630, 'worked_minutes': 480, 'ratio': 0.76})
+        self.assertEqual(full['summary']['estimate_error']['original'],
+                         {'cards': 1, 'estimated_minutes': 300, 'worked_minutes': 420, 'ratio': 1.4})
+
+    def test_stats_fields_trim_each_card_but_not_the_summaries(self):
+        self.estimate(**{self.a: (300, 600)})
+        with db.read() as conn:
+            full = db.card_stats(conn, now='2026-11-20T12:00:00Z')
+            slim = db.card_stats(conn, now='2026-11-20T12:00:00Z', fields=['title', 'work_minutes'])
+        self.assertTrue(all(set(c) <= {'id', 'title', 'work_minutes'} for c in slim['cards']))
+        self.assertEqual([c['id'] for c in slim['cards']], [c['id'] for c in full['cards']])
+        self.assertEqual({c['id']: c.get('work_minutes') for c in slim['cards']}, {c['id']: c.get('work_minutes') for c in full['cards']})
+        self.assertEqual(slim['summary'], full['summary'])
+        self.assertEqual(slim['by_project'], full['by_project'])
+        rest = self.get('/api/stats?fields=title,%20work_minutes')['cards']           # REST: comma separated
+        self.assertTrue(all(set(c) <= {'id', 'title', 'work_minutes'} for c in rest))
+        mcp = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                        'params': {'name': 'get_card_stats', 'arguments': {'fields': ['title']}}})
+        got = mcp.get_json()['result']
+        self.assertFalse(got['isError'], got)
+        self.assertTrue(all(set(c) <= {'id', 'title'} for c in got['structuredContent']['cards']))
+        import mcp_server
+        schema = next(t for t in mcp_server.TOOLS if t[0] == 'get_card_stats')[2]
+        self.assertEqual(schema['properties']['fields']['type'], 'array')
+
+    def test_stats_compact_returns_columnar_rows_without_summaries(self):
+        self.estimate(**{self.a: (300, 600)})
+        out = self.get('/api/stats?compact=true')
+        self.assertEqual(set(out), {'as_of', 'fields', 'rows'})
+        self.assertEqual(out['fields'], ['id', 'project', 'completed_at', 'work_minutes', 'original_estimate', 'final_estimate'])
+        row = next(r for r in out['rows'] if r[0] == self.a)
+        self.assertEqual(row[3:], [420, 300, 600])
+        self.assertTrue(all(len(r) == len(out['fields']) for r in out['rows']))
+        own = self.get('/api/stats?compact=true&fields=title,final_estimate')
+        self.assertEqual(own['fields'], ['id', 'title', 'final_estimate'])
+        self.assertEqual(self.get('/api/stats?compact=true&cards=false').keys() & {'rows', 'fields'}, set())   # cards=false still wins
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                      'params': {'name': 'get_card_stats', 'arguments': {'compact': True}}})
+        self.assertEqual(r.get_json()['result']['structuredContent']['fields'][0], 'id')
+
     def test_outlier_cards_stay_out_of_the_estimate_ratios_and_are_counted(self):
         self.estimate(**{self.a: (300, 600), self.b: (None, 30)})
         self.c.put(f'/api/card/{self.a}', json={'outlier': 'true'})
