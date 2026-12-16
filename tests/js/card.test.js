@@ -62,7 +62,7 @@ test('new card page: a blank form with Create and Cancel, and no notes, history 
   assert.ok(doc.querySelector('.card-page-cancel'));
   for (const cls of ['.card-page-notes', '.card-page-history', '.card-page-split', '.card-page-duplicate',
                      '.card-page-merge', '.card-page-delete']) assert.equal(doc.querySelector(cls), null, cls);
-  assert.equal(val(page, 'cpCloseAfter'), null, 'a scheduled close is set after the card exists');
+  assert.ok(val(page, 'cpCloseAfter'), 'Close after is on the new card page');
   assert.equal(doc.querySelector('.card-page-title').value, '');
   page.close();
 });
@@ -112,6 +112,7 @@ test('new card page: Create posts the form to /api/card; the sprint is left to t
   val(page, 'cpTags').value = 'a, b';
   val(page, 'cpOriginalEstimate').value = '30';
   val(page, 'cpStartedAgo').value = '15';
+  val(page, 'cpCloseAfter').value = '45';
   doc.querySelector('.card-page-meeting input').checked = true;
   const writes = recordWrites(page, { POST: { id: 'new9' } });
   doc.querySelector('.card-page-save').click();
@@ -119,7 +120,7 @@ test('new card page: Create posts the form to /api/card; the sprint is left to t
   assert.equal(writes.length, 1);
   assert.deepEqual([writes[0].method, writes[0].url], ['POST', '/api/card']);
   assert.deepEqual(writes[0].body, { title: 'Brand new', description: 'Body', project: 'Alpha', assignee: 'Sam', tags: ['a', 'b'],
-                                     links: [], column: 'doing', meeting: true, original_estimate: 30, started_ago_minutes: 15 });
+                                     links: [], column: 'doing', meeting: true, original_estimate: 30, close_after_minutes: 45, started_ago_minutes: 15 });
   page.close();
   const chosen = await openNew();
   chosen.document.querySelector('.card-page-title').value = 'With sprint';

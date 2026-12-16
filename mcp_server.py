@@ -359,7 +359,8 @@ TOOLS = [
     ('create_card', 'Create a card. Setting a project creates it if missing and applies its color. '
                     'It goes after all other cards unless position is given. A card created in any column but the first joins the active sprint (as added mid-sprint) unless sprint is given.'
                     ' original_estimate, final_estimate and estimate_source set its estimates (whole minutes); a card created in the active sprint has its original locked at once.'
-                    ' started_ago_minutes (or at) back-dates the creation, for work already under way.',
+                    ' started_ago_minutes (or at) back-dates the creation, for work already under way.'
+                    ' close_at (or close_after_minutes) schedules an automatic close into the current done column, as in update_card; not for a card in the first column outside the active sprint.',
      _obj({'title': _STR, 'description': _STR,
            'column': dict(_STR, description="Column id (default 'todo')."),
            'position': {'type': 'integer', 'description': 'Index within the column (0 = top).'},
@@ -367,7 +368,7 @@ TOOLS = [
            'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
            'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'},
            'outlier': _OUTLIER_PROP,
-           **_ESTIMATE_PROPS, **_BACKDATE_PROPS}, ['title']),
+           **_ESTIMATE_PROPS, **_BACKDATE_PROPS, **_CLOSE_PROPS}, ['title']),
      _tool_create_card),
     ('update_card', "Update a card's fields, move it to another column, and/or reorder it. "
                     "Order is one global value per card. Moving with only 'column' keeps the card's order "

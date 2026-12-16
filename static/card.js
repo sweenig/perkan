@@ -234,7 +234,7 @@
       when.append(' ', cancel);
       closeField.appendChild(when);
     }
-    if (!isNew) side.appendChild(closeField);     // the create call has no scheduled close: set it after creating
+    side.appendChild(closeField);
 
     const meetingLabel = el('label', 'card-page-meeting');
     const meeting = el('input');
@@ -319,6 +319,7 @@
       if (String(v.original).trim() !== '') body.original_estimate = Number(v.original);
       if (String(v.final).trim() !== '') body.final_estimate = Number(v.final);
       if (sprintSel.value !== '') body.sprint = sprintSel.value;
+      if (String(v.closeAfter).trim() !== '') body.close_after_minutes = Number(v.closeAfter);
       if (agoIn.value.trim() !== '' && agoField.style.display !== 'none') body.started_ago_minutes = Number(agoIn.value);
       save.disabled = true;
       msg.className = 'card-page-msg';

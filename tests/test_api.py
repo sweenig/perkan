@@ -3533,6 +3533,29 @@ class ScheduledCloseTests(InActiveSprint, Base):
         card = self.post(title='meeting', column='doing', started_ago_minutes=minutes_ago)
         return card['id']
 
+    def test_a_card_can_be_created_with_close_after_minutes_or_close_at(self):
+        a = self.post(title='timed', column='doing', close_after_minutes=30)
+        self.assertIn('close_at', a)
+        self.assertEqual(self.get(f"/api/card/{a['id']}")['close_at'], a['close_at'])
+        at = self.iso(45)
+        b = self.post(title='timed at', column='doing', close_at=at)
+        self.assertEqual(b['close_at'], at)
+
+    def test_create_with_a_close_in_the_past_closes_it_at_once(self):
+        card = self.post(title='late', column='doing', started_ago_minutes=60, close_at=self.iso(-20))
+        self.assertNotIn('close_at', card)
+        self.assertEqual(self.get(f"/api/card/{card['id']}")['column'], 'done')
+
+    def test_create_refuses_a_bad_close(self):
+        for extra in ({'close_after_minutes': 0}, {'close_after_minutes': 'x'}, {'close_at': 'soon'},
+                      {'close_at': self.iso(5), 'close_after_minutes': 5}):
+            r = self.c.post('/api/card', json={'title': 'bad', 'column': 'doing', **extra})
+            self.assertEqual(r.status_code, 400, extra)
+        r = self.c.post('/api/card', json={'title': 'done', 'column': 'done', 'close_after_minutes': 5})
+        self.assertEqual(r.status_code, 400)
+        r = self.c.post('/api/card', json={'title': 'first', 'column': 'todo', 'sprint': 'backlog', 'close_after_minutes': 5})
+        self.assertEqual(r.status_code, 409)
+
     def test_a_past_close_at_lands_in_done_on_the_next_read_stamped_at_close_at(self):
         cid = self.start_in_doing(60)
         close_at = self.iso(-20)

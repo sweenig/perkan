@@ -766,12 +766,25 @@ def create_card():
         if err:
             return jsonify({'error': err}), 400
         card['created_at'] = backdated or db.now_iso()
+        close_requested, close_at, err = _close_request(data, card['created_at'])
+        if err:
+            return jsonify({'error': err}), 400
+        if close_requested and close_at:
+            is_done = conn.execute('SELECT is_done FROM columns WHERE id = ?', (column_id,)).fetchone()
+            if is_done and is_done['is_done']:
+                return jsonify({'error': 'the card is created in a done column; there is nothing to close'}), 400
+            if column_id == db.list_columns(conn, include_hidden=True)[0]['id'] and not (
+                    sprint_id and sprint_id == db.active_sprint(conn)):
+                return jsonify({'error': 'only cards in the active sprint can leave the first column, so '
+                                         'only they can be scheduled to close; add the card to the active sprint first'}), 409
+            card['close_at'] = close_at
         db.insert_card(conn, column_id, card)
         db.record_move(conn, card['id'], None, column_id, 'backdated' if backdated else _source(), at=card['created_at'])
         if sprint_id:
             db.set_card_sprint(conn, card['id'], sprint_id, _source())
             if backdated:      # created for work already under way: it joins the sprint then too
                 conn.execute('UPDATE card_sprint_history SET at = ? WHERE card_id = ?', (backdated, card['id']))
+        db.close_due(conn)
         card, _col = db.get_card(conn, card['id'])
         return jsonify(card), 201
 
