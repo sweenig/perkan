@@ -10,13 +10,12 @@ const type = (page, input, text) => {
   return new Promise((r) => setTimeout(r, 400));   // the search waits 250 ms after typing
 };
 
-test('board: the edit-card menu has "Merge into…", and its search is limited to the card\'s column', async () => {
+test('board: the actions dialog has "Merge into…", and its search is limited to the card\'s column', async () => {
   const page = await openPage('board', '/', sampleData());
-  const modal = page.document.getElementById('cardEditModal');
-  const btn = page.document.getElementById('editCardMergeBtn');
-  assert.ok(btn, 'the menu has a merge button');
-  await page.run("openCardEditModal(latestBoard.columns[0].cards[0])");
-  assert.equal(btn.style.display, 'inline-block');
+  const modal = page.document.getElementById('cardActionsModal');
+  const btn = page.document.getElementById('cardActionMerge');
+  assert.ok(btn, 'the dialog has a merge button');
+  await page.run("openCardActions(latestBoard.columns[0].cards[0])");
   assert.equal(modal.dataset.column, 'todo');
   assert.equal(modal.querySelector('.card-page-merge-panel'), null, 'the panel is built on first use');
   btn.click();
@@ -31,19 +30,18 @@ test('board: the edit-card menu has "Merge into…", and its search is limited t
   page.close();
 });
 
-test('board: opening another card rebuilds the panel for it', async () => {
+test('board: opening the actions of another card rebuilds the panel for it', async () => {
   const page = await openPage('board', '/', sampleData());
-  await page.run("openCardEditModal(latestBoard.columns[0].cards[0])");
-  page.document.getElementById('editCardMergeBtn').click();
-  await page.run("openCardEditModal(latestBoard.columns[0].cards[1])");
-  assert.equal(page.document.querySelectorAll('#cardEditModal .card-page-merge-panel').length, 0);
+  await page.run("openCardActions(latestBoard.columns[0].cards[0])");
+  page.document.getElementById('cardActionMerge').click();
+  await page.run("openCardActions(latestBoard.columns[0].cards[1])");
+  assert.equal(page.document.querySelectorAll('#cardActionsModal .card-page-merge-panel').length, 0);
   page.close();
 });
 
-test('board: a new card has no merge button', async () => {
-  const page = await openPage('board', '/', sampleData());
-  await page.run("openCardEditModal({ title: '' }, true)");
-  assert.equal(page.document.getElementById('editCardMergeBtn').style.display, 'none');
+test('a new card page has no merge button', async () => {
+  const page = await openPage('cardnew', '/card/new', sampleData());
+  assert.equal(page.document.querySelector('.card-page-merge'), null);
   page.close();
 });
 

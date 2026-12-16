@@ -15,7 +15,7 @@
         {% include '_menu.html' %}
       </div>
     </header>
-    <main id="cardPage" class="card-page" data-card-id="{{ card_id }}" data-found="{{ 'true' if found else 'false' }}">
+    <main id="cardPage" class="card-page" data-card-id="{{ card_id }}" data-found="{{ 'true' if found else 'false' }}"{% if is_new %} data-new="true"{% endif %}>
       <p class="card-page-loading">Loading…</p>
     </main>
 

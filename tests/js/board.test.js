@@ -114,16 +114,60 @@ test('back-dating: a card in a working column has a back-date button that posts 
   page.close();
 });
 
-test('back-dating: the new-card form shows "Started minutes ago" only for a working column', async () => {
+test('a board card links to its page for editing and has an actions button that opens the actions dialog', async () => {
   const page = await open();
-  page.data.columns.push({ id: 'doing', title: 'Doing', color: '#ff00ae', hidden: false, is_done: false, counts_as_work: true });
-  await page.window.openCardModal('todo');
-  const label = page.document.getElementById('cardStartedAgoLabel');
-  assert.equal(label.classList.contains('hidden'), true);
-  const sel = page.document.getElementById('cardColumnSelect');
-  sel.value = 'doing';
-  sel.dispatchEvent(new page.window.Event('change'));
-  assert.equal(label.classList.contains('hidden'), false);
+  const card = page.document.querySelector('.card');
+  assert.equal(card.querySelector('a.card-open').getAttribute('href'), '/card/c1');
+  assert.equal(page.document.getElementById('cardEditModal'), null, 'the board has no field-editing dialog');
+  assert.equal(page.document.getElementById('cardActionsModal').classList.contains('hidden'), true);
+  card.querySelector('.card-actions').click();
+  await page.settle();
+  const modal = page.document.getElementById('cardActionsModal');
+  assert.equal(modal.classList.contains('hidden'), false);
+  assert.equal(page.document.getElementById('cardActionsTitle').textContent, 'Alpha card');
+  assert.equal(page.document.getElementById('cardActionOpen').getAttribute('href'), '/card/c1');
+  assert.equal(modal.querySelector('input, textarea'), null, 'the dialog holds actions, no fields');
+  page.document.getElementById('cardActionClose').click();
+  assert.equal(modal.classList.contains('hidden'), true);
+  page.close();
+});
+
+test('the actions dialog Duplicate creates a copy of the card in its column', async () => {
+  const page = await open();
+  const posts = [];
+  const real = page.window.fetch;
+  page.window.fetch = async (u, init) => {
+    if (init && init.method === 'POST') { posts.push({ url: u, body: JSON.parse(init.body) }); return { ok: true, status: 201, json: async () => ({ id: 'copy1' }) }; }
+    return real(u, init);
+  };
+  await page.run("openCardActions(latestBoard.columns[0].cards[0])");
+  page.document.getElementById('cardActionDuplicate').click();
+  await page.settle();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, '/api/card');
+  assert.deepEqual({ title: posts[0].body.title, column: posts[0].body.column, project: posts[0].body.project },
+                   { title: 'Alpha card', column: 'todo', project: 'Alpha' });
+  page.close();
+});
+
+test('the actions dialog Delete asks first and deletes the card', async () => {
+  const page = await open();
+  const deletes = [];
+  const real = page.window.fetch;
+  page.window.fetch = async (u, init) => {
+    if (init && init.method === 'DELETE') { deletes.push(u); return { ok: true, status: 200, json: async () => ({}) }; }
+    return real(u, init);
+  };
+  await page.run("openCardActions(latestBoard.columns[0].cards[0])");
+  page.window.confirm = () => false;
+  page.document.getElementById('cardActionDelete').click();
+  await page.settle();
+  assert.deepEqual(deletes, []);
+  page.window.confirm = () => true;
+  page.document.getElementById('cardActionDelete').click();
+  await page.settle();
+  assert.deepEqual(deletes, ['/api/card/c1']);
+  assert.equal(page.document.getElementById('cardActionsModal').classList.contains('hidden'), true);
   page.close();
 });
 

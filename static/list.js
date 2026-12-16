@@ -179,13 +179,7 @@ function listCreateTableRow(card, index, projectMap) {
   editBtn.textContent = '✏️';
   editBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
-    // Ensure modal exists (created by app.js) before trying to use it
-    const modal = document.getElementById('cardEditModal');
-    if (!modal) {
-      console.error('Card edit modal not found - app.js may not have loaded');
-      return;
-    }
-    await openCardEditModal(card);
+    location.href = '/card/' + encodeURIComponent(card.id);   // fields are edited on the card's page
   });
   editCell.appendChild(editBtn);
   const openLink = document.createElement('a');

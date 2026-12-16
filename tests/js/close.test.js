@@ -30,40 +30,6 @@ test('board: a card with a scheduled close shows when it closes, others show not
   page.close();
 });
 
-test('edit dialog: shows the pending close with a Cancel, and Save sends close_at null after Cancel', async () => {
-  const page = await openPage('board', '/', dataWithClose());
-  await page.run("openCardEditModal(latestBoard.columns[0].cards[0])");
-  const doc = page.document;
-  assert.equal(doc.getElementById('editCardCloseHint').style.display, '');
-  assert.match(doc.getElementById('editCardCloseAt').textContent, /^Closes automatically at 2026-12-15 \d\d:\d\d\.$/);
-  const puts = recordPuts(page);
-  doc.getElementById('editCardCloseCancel').click();
-  doc.getElementById('editCardSaveBtn').click();
-  await page.settle();
-  assert.equal(puts.length, 1);
-  assert.equal(puts[0].body.close_at, null);
-  assert.equal('close_after_minutes' in puts[0].body, false);
-  page.close();
-});
-
-test('edit dialog: minutes typed in "Close after" are sent as close_after_minutes; untouched sends nothing', async () => {
-  const page = await openPage('board', '/', sampleData());
-  await page.run("openCardEditModal(latestBoard.columns[0].cards[0])");
-  const doc = page.document;
-  assert.equal(doc.getElementById('editCardCloseHint').style.display, 'none');
-  let puts = recordPuts(page);
-  doc.getElementById('editCardSaveBtn').click();
-  await page.settle();
-  assert.equal('close_after_minutes' in puts[0].body || 'close_at' in puts[0].body, false);
-  await page.run("openCardEditModal(latestBoard.columns[0].cards[0])");
-  doc.getElementById('editCardCloseAfter').value = '45';
-  puts = recordPuts(page);
-  doc.getElementById('editCardSaveBtn').click();
-  await page.settle();
-  assert.equal(puts[0].body.close_after_minutes, 45);
-  page.close();
-});
-
 test('card page: shows the pending close and Cancel sends close_at null', async () => {
   const routes = {
     '/api/card/c1': () => ({ id: 'c1', title: 'A card', description: '', column: 'todo', project: 'Alpha', tags: [], links: [], close_at: CLOSE_AT }),
@@ -155,13 +121,13 @@ test('card page: Split opens the shared dialog; Save Both updates the original a
   page.close();
 });
 
-test('board: the edit dialog Split opens the same shared dialog, and Cancel closes it', async () => {
+test('board: the actions dialog Split opens the same shared dialog, and Cancel closes it', async () => {
   const page = await openPage('board', '/', sampleData());
-  await page.run("openCardEditModal(latestBoard.columns[0].cards[0])");
-  page.document.getElementById('editCardSplitBtn').click();
+  await page.run("openCardActions(latestBoard.columns[0].cards[0])");
+  page.document.getElementById('cardActionSplit').click();
   await page.settle();
   assert.ok(page.document.getElementById('splitTaskModal'));
-  assert.equal(page.document.getElementById('cardEditModal').classList.contains('hidden'), true);
+  assert.equal(page.document.getElementById('cardActionsModal').classList.contains('hidden'), true);
   page.document.getElementById('splitTaskCancelBtn').click();
   assert.equal(page.document.getElementById('splitTaskModal'), null);
   page.close();

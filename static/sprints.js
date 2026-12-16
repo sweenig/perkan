@@ -312,12 +312,12 @@ function cardRow(card, closed) {
     pill.style.color = pillTextColor(col.color || '#888');
     li.appendChild(pill);
   }
-  // The full edit dialog is the board's own (built by app.js), so every field and button matches it.
-  const edit = el('button', 'sp-edit', '✎');
+  // Card actions are the board's own dialog (built by app.js); the fields are edited on the card's page (↗).
+  const edit = el('button', 'sp-edit', '⋯');
   edit.type = 'button';
-  edit.title = 'Edit card';
-  edit.setAttribute('aria-label', `Edit card: ${card.title}`);
-  edit.addEventListener('click', () => openCardEditModal(card));
+  edit.title = 'Card actions';
+  edit.setAttribute('aria-label', `Card actions: ${card.title}`);
+  edit.addEventListener('click', () => openCardActions(card));
   li.appendChild(edit);
   const open = el('a', 'sp-edit', '↗');
   open.href = `/card/${encodeURIComponent(card.id)}`;

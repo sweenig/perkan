@@ -651,14 +651,11 @@ class CardNoteTests(Base):
         self.assertIn('let panes = null', js)                 # not "side": render() has a local of that name (a TDZ error at load)
         self.assertNotIn('side = {', js.replace('const side = el', ''))
 
-    def test_notes_can_be_added_from_the_card_page_and_the_edit_dialog(self):
+    def test_notes_can_be_added_from_the_card_page(self):
         js = self.c.get('/static/card.js').data.decode()
         self.assertIn("send('POST', '/api/card/' + encodeURIComponent(cardId) + '/notes'", js)
         self.assertIn('Add note', js)
         self.assertIn('Add a note', js)
-        app_js = self.c.get('/static/app.js').data.decode()
-        for needle in ('wireNoteAdd', 'note-add-area', 'note-add-btn', "'/notes'", 'Add a note'):
-            self.assertIn(needle, app_js)
 
     def test_card_page_marks_its_changes_as_coming_from_the_ui(self):
         js = self.c.get('/static/card.js').data.decode() + self.c.get('/static/cardshared.js').data.decode()
@@ -666,13 +663,10 @@ class CardNoteTests(Base):
         r = self.c.post('/api/card/t1/notes', json={'text': 'from the page'}, headers={'X-Perkan-Source': 'ui'})
         self.assertEqual(r.get_json()['note']['source'], 'ui')
 
-    def test_ui_has_edit_and_delete_on_the_card_page_and_the_edit_dialog(self):
+    def test_ui_has_edit_and_delete_on_the_card_page(self):
         page = self.c.get('/static/card.js').data.decode()
         for needle in ("send('PUT'", "send('DELETE'", '/notes/', 'edited_at', 'confirm('):
             self.assertIn(needle, page)
-        app_js = self.c.get('/static/app.js').data.decode()
-        for needle in ('wireNoteTools', 'note-edit', 'note-del', 'edited_at', "method: 'DELETE'"):
-            self.assertIn(needle, app_js)
 
 
 class BackdateTests(InActiveSprint, Base):
@@ -2275,9 +2269,7 @@ class CardTimeTests(Base):
         self.assertIn('time_in_columns', r.get_json()['result']['structuredContent'])
         tools = {t['name']: t for t in self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}).get_json()['result']['tools']}
         self.assertIn('time_in_columns', tools['get_card_history']['description'])
-        js = self.c.get('/static/app.js').data
-        self.assertIn(b'timeInColumnsHtml', js)
-        self.assertIn(b'fmtDuration', js)
+        self.assertIn(b'renderTimes(box, h.time_in_columns)', self.c.get('/static/card.js').data)   # the card page shows it
 
 
 class WorkColumnTests(Base):
@@ -2472,6 +2464,17 @@ class CardPageTests(Base):
             self.assertIn(b'data-found="false"', r.data)
             self.assertIn(b'/static/card.js', r.data)
 
+    def test_new_card_page_is_the_blank_form_and_the_board_has_no_field_dialog(self):
+        r = self.c.get('/card/new')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b'data-new="true"', r.data)
+        self.assertIn(b'/static/card.js', r.data)
+        self.assertNotIn(b'data-new="true"', self.c.get('/card/t1').data)       # an existing card is not in create mode
+        app_js = self.c.get('/static/app.js').data.decode()
+        self.assertIn("'/card/new?column='", app_js)                              # the column's + opens the blank page
+        for gone in ('cardEditModal', 'editCardTitle', 'openCardEditModal', 'cardModal'):
+            self.assertNotIn(gone, app_js)                                        # fields are edited on the card page only
+
     def test_card_page_for_a_deleted_card_shows_not_found(self):
         self.assertEqual(self.c.get('/card/d1').status_code, 200)
         self.assertEqual(self.c.delete('/api/card/d1').status_code, 200)
@@ -2514,10 +2517,10 @@ class CardPageTests(Base):
         self.assertIn('overflow-y:auto', css)                                          # the notes pane scrolls
         self.assertNotIn('.card-page{max-width', css)                                   # uses the full width
 
-    def test_cards_link_to_their_page_from_board_list_sprints_and_edit_dialog(self):
-        self.assertIn('class="card-open" href="/card/', self.c.get('/static/app.js').data.decode())
-        self.assertIn('id="editCardOpenPage"', self.c.get('/static/app.js').data.decode())
-        self.assertIn('id="editCardCopyLinkBtn"', self.c.get('/static/app.js').data.decode())
+    def test_cards_link_to_their_page_from_board_list_sprints_and_actions_dialog(self):
+        self.assertIn('class="card-open edit" href="/card/', self.c.get('/static/app.js').data.decode())
+        self.assertIn('id="cardActionOpen"', self.c.get('/static/app.js').data.decode())
+        self.assertIn('id="cardActionCopyLink"', self.c.get('/static/app.js').data.decode())
         self.assertIn("'/card/' + encodeURIComponent(card.id)", self.c.get('/static/list.js').data.decode())
         self.assertIn('/card/${encodeURIComponent(card.id)}', self.c.get('/static/sprints.js').data.decode())
 
@@ -3046,7 +3049,6 @@ class CardTagTests(Base):
         self.assertIn(b'tag-chip', self.c.get('/static/style.css').data)
         app_js = self.c.get('/static/app.js').data.decode()
         self.assertIn('tagChipsHtml(card.tags)', app_js)                           # board card chips
-        self.assertIn('id="editCardTags"', app_js)                                 # edit dialog box
         shared = self.c.get('/static/cardshared.js').data.decode()
         self.assertGreaterEqual(shared.count('parseTags('), 3)                     # saved and duplicated, from the shared module
         self.assertIn('tags: tags.value', self.c.get('/static/card.js').data.decode())
@@ -3298,10 +3300,6 @@ class CardEstimateTests(Base):
         self.assertEqual(out[2], '200 15')                                           # and the new columns work
 
     def test_pages_show_and_edit_both_estimates(self):
-        app_js = self.c.get('/static/app.js').data.decode()
-        for needle in ('id="editCardOriginalEstimate"', 'id="editCardFinalEstimate"', 'origInput.disabled = !!card.original_locked',
-                       'PerkanCard.saveBody'):
-            self.assertIn(needle, app_js)
         card_js = self.c.get('/static/card.js').data.decode()
         for needle in ("'cpOriginalEstimate'", "'cpFinalEstimate'", 'orig.disabled = true', 'Locked:', 'PerkanCard.saveBody'):
             self.assertIn(needle, card_js)
@@ -3507,7 +3505,7 @@ class MergeUiTests(Base):
             html = self.c.get(path).data.decode()
             self.assertLess(html.index('/static/merge.js'), html.index('/static/app.js' if path != '/card/x' else '/static/card.js'), path)
         app_js = self.c.get('/static/app.js').data.decode()
-        for needle in ('editCardMergeBtn', 'PerkanMerge.buildMergePanel', 'modal.dataset.column'):
+        for needle in ('cardActionMerge', 'PerkanMerge.buildMergePanel', 'getColumn: actionsColumn'):
             self.assertIn(needle, app_js)
 
 
