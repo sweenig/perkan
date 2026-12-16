@@ -25,7 +25,7 @@ DATA_DIR = os.environ.get('PERKAN_DATA_DIR') or os.path.join(os.path.dirname(__f
 DB_FILE = os.path.join(DATA_DIR, 'perkan.db')
 LEGACY_JSON = os.path.join(DATA_DIR, 'kanban.json')
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 ORDER_STEP = 1_000_000.0
 MIN_GAP = 1e-3   # below this, neighbouring order values are renumbered to make room
 
@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS cards (
     created_at  TEXT,
     sprint_id   TEXT REFERENCES sprints(id) ON DELETE SET NULL,
     meeting     INTEGER NOT NULL DEFAULT 0,
+    outlier     INTEGER NOT NULL DEFAULT 0,
     original_estimate INTEGER,
     final_estimate    INTEGER,
     estimate_source   TEXT,
@@ -227,6 +228,8 @@ def card_from_row(row, links, dates=None, tags=None):
         card['sprint'] = row['sprint_id']
     if row['meeting']:
         card['meeting'] = True
+    if row['outlier']:
+        card['outlier'] = True
     if row['original_estimate'] is not None:
         card['original_estimate'] = row['original_estimate']
     if row['final_estimate'] is not None:
@@ -326,13 +329,14 @@ def resolve_column(conn, ref):
 
 
 def list_cards(conn, column=None, project=None, assignee=None, query=None,
-               limit=None, offset=0, include_hidden=False, sprint=None, include_closed=False, meeting=None, tag=None):
+               limit=None, offset=0, include_hidden=False, sprint=None, include_closed=False, meeting=None, tag=None, outlier=None):
     """Cards in global `ord` order, each tagged with its column id. Returns (cards, total).
 
     Cards in hidden columns are skipped unless include_hidden is set or `column`
     names the (hidden) column explicitly. Done cards of a closed sprint are skipped unless
     include_closed is set or `sprint` is given. `sprint` is a sprint id, "active" or "backlog".
-    `meeting` True keeps only meeting cards, False only the others. `tag` keeps cards carrying that tag
+    `meeting` True keeps only meeting cards, False only the others; `outlier` does the same for cards flagged as
+    outliers. `tag` keeps cards carrying that tag
     (case-insensitive).
     """
     where, params = [], []
@@ -344,6 +348,9 @@ def list_cards(conn, column=None, project=None, assignee=None, query=None,
     if meeting is not None:
         where.append('cards.meeting = ?')
         params.append(1 if meeting else 0)
+    if outlier is not None:
+        where.append('cards.outlier = ?')
+        params.append(1 if outlier else 0)
     if tag:
         where.append('EXISTS (SELECT 1 FROM card_tags WHERE card_tags.card_id = cards.id AND card_tags.tag = ?)')
         params.append(tag.strip().lower())
@@ -425,12 +432,12 @@ def get_card(conn, card_id):
 
 def insert_card(conn, column_id, card):
     conn.execute(
-        'INSERT INTO cards (id, column_id, title, description, project, assignee, color, ord, created_at, sprint_id, meeting, '
+        'INSERT INTO cards (id, column_id, title, description, project, assignee, color, ord, created_at, sprint_id, meeting, outlier, '
         'original_estimate, final_estimate, estimate_source, original_locked, close_at) '
-        'VALUES (?,?,?,?,?,?,?,?,?, (SELECT id FROM sprints WHERE id = ?), ?, ?,?,?,?,?)',   # unknown sprint ids become backlog
+        'VALUES (?,?,?,?,?,?,?,?,?, (SELECT id FROM sprints WHERE id = ?), ?, ?, ?,?,?,?,?)',   # unknown sprint ids become backlog
         (card['id'], column_id, card['title'], card.get('description', ''),
          card.get('project'), card.get('assignee'), card['color'], float(card['order']),
-         card.get('created_at'), card.get('sprint'), 1 if card.get('meeting') else 0,
+         card.get('created_at'), card.get('sprint'), 1 if card.get('meeting') else 0, 1 if card.get('outlier') else 0,
          card.get('original_estimate'), card.get('final_estimate'),
          (card.get('estimate_source') or 'human') if card.get('final_estimate') is not None else None,
          1 if card.get('original_locked') else 0, card.get('close_at')))
@@ -440,10 +447,10 @@ def insert_card(conn, column_id, card):
 
 def update_card_row(conn, card, column_id=None):
     conn.execute(
-        'UPDATE cards SET title=?, description=?, project=?, assignee=?, color=?, ord=?, meeting=?, '
+        'UPDATE cards SET title=?, description=?, project=?, assignee=?, color=?, ord=?, meeting=?, outlier=?, '
         'original_estimate=?, final_estimate=?, estimate_source=?, close_at=?, column_id=COALESCE(?, column_id) WHERE id=?',
         (card['title'], card.get('description', ''), card.get('project'), card.get('assignee'),
-         card['color'], float(card['order']), 1 if card.get('meeting') else 0,
+         card['color'], float(card['order']), 1 if card.get('meeting') else 0, 1 if card.get('outlier') else 0,
          card.get('original_estimate'), card.get('final_estimate'),
          (card.get('estimate_source') or 'human') if card.get('final_estimate') is not None else None,
          card.get('close_at'), column_id, card['id']))
@@ -835,6 +842,8 @@ def card_stats(conn, project=None, created_since=None, completed_since=None, now
             row['sprint'] = c['sprint']
         if c.get('added_after_start'):
             row['added_after_start'] = True
+        if c.get('outlier'):
+            row['outlier'] = True
         for key in ('created_at', 'started_at', 'completed_at', 'column_since'):
             if c.get(key):
                 row[key] = c[key]
@@ -885,8 +894,12 @@ def card_stats(conn, project=None, created_since=None, completed_since=None, now
         entry.update(summarize(sub))
         sprint_summaries[sp['id']] = entry
     def estimates(subset):
-        return {'original': estimate_totals([(r.get('original_estimate'), r.get('work_minutes')) for r in subset]),
-                'final': estimate_totals([(r.get('final_estimate'), r.get('work_minutes')) for r in subset])}
+        # cards flagged as outliers (their minutes worked are known to be wrong) stay out of the ratios
+        kept = [r for r in subset if not r.get('outlier')]
+        return {'original': estimate_totals([(r.get('original_estimate'), r.get('work_minutes')) for r in kept]),
+                'final': estimate_totals([(r.get('final_estimate'), r.get('work_minutes')) for r in kept]),
+                'excluded_outliers': sum(1 for r in subset if r.get('outlier') and r.get('work_minutes')
+                                         and (r.get('original_estimate') or r.get('final_estimate')))}
 
     return {
         'as_of': now,
@@ -1464,7 +1477,7 @@ def project_summary(conn, project, bucket='day', now=None, hide_empty=False):
     work_cols = {r['id'] for r in conn.execute('SELECT id FROM columns WHERE counts_as_work = 1')}
     col_titles = {r['id']: r['title'] for r in conn.execute('SELECT id, title FROM columns')}
     sprint_names = {r['id']: r['name'] for r in conn.execute('SELECT id, name FROM sprints')}
-    rows = conn.execute('SELECT id, title, column_id, sprint_id, original_estimate, final_estimate FROM cards '
+    rows = conn.execute('SELECT id, title, column_id, sprint_id, original_estimate, final_estimate, outlier FROM cards '
                         'WHERE project = ? ORDER BY ord', (project,)).fetchall()
     dates = card_dates(conn, [r['id'] for r in rows])
     per_day, card_days, cards = {}, {}, []
@@ -1475,6 +1488,8 @@ def project_summary(conn, project, bucket='day', now=None, hide_empty=False):
         card = {'id': r['id'], 'title': r['title'], 'column': col_titles.get(r['column_id'], r['column_id']),
                 'sprint': sprint_names.get(r['sprint_id']), 'sprint_id': r['sprint_id'], 'completed_at': completed, 'minutes': None,
                 'original_estimate': r['original_estimate'], 'final_estimate': r['final_estimate']}
+        if r['outlier']:
+            card['outlier'] = True
         cards.append(card)
         if stays is None:
             continue
@@ -1552,8 +1567,8 @@ def project_summary(conn, project, bucket='day', now=None, hide_empty=False):
             'as_of': _iso(now), 'first': first.isoformat() if first else None, 'last': last.isoformat() if last else None,
             'hide_empty': hide_empty, 'hidden_buckets': hidden,
             'total_minutes': sum(c['minutes'] or 0 for c in cards),
-            'estimates': {'original': estimate_totals([(c['original_estimate'], c['minutes']) for c in cards]),
-                          'final': estimate_totals([(c['final_estimate'], c['minutes']) for c in cards])},
+            'estimates': {'original': estimate_totals([(c['original_estimate'], c['minutes']) for c in cards if not c.get('outlier')]),
+                          'final': estimate_totals([(c['final_estimate'], c['minutes']) for c in cards if not c.get('outlier')])},
             'buckets': buckets, 'series': series, 'top': top, 'cards': cards}
 
 
@@ -2243,6 +2258,13 @@ def _migrate_20_to_21(conn):
     logger.info('Migrated schema v20 -> v21: added cards.close_at')
 
 
+def _migrate_21_to_22(conn):
+    """v22 adds cards.outlier: the card's minutes worked are known to be wrong, so estimate statistics skip it."""
+    if 'outlier' not in {r['name'] for r in conn.execute('PRAGMA table_info(cards)')}:
+        conn.execute('ALTER TABLE cards ADD COLUMN outlier INTEGER NOT NULL DEFAULT 0')
+    logger.info('Migrated schema v21 -> v22: added cards.outlier')
+
+
 def _backup_before_migration(from_version):
     """Copy the database to perkan.db.before-v<from_version>-<utc> (next to it) before a migration changes it.
 
@@ -2286,7 +2308,7 @@ def init(normalize, default_board):
         version = conn.execute('PRAGMA user_version').fetchone()[0]
         if version >= SCHEMA_VERSION:
             return
-        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20):
+        if version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21):
             _backup_before_migration(version)
             if version == 1:
                 _migrate_1_to_2(conn)
@@ -2326,7 +2348,9 @@ def init(normalize, default_board):
                 _migrate_18_to_19(conn)
             if version <= 19:
                 _migrate_19_to_20(conn)
-            _migrate_20_to_21(conn)
+            if version <= 20:
+                _migrate_20_to_21(conn)
+            _migrate_21_to_22(conn)
         else:
             if os.path.exists(LEGACY_JSON):
                 with open(LEGACY_JSON, 'r', encoding='utf-8') as f:

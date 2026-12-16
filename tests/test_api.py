@@ -290,6 +290,19 @@ class ListCardsTests(Base):
         self.assertTrue(self.put(m['id'], meeting=True)['meeting'])
         self.assertTrue(self.put(m['id'], title='renamed')['meeting'])   # other edits keep the flag
 
+    def test_outlier_flag_set_cleared_and_filtered(self):
+        o = self.post(title='stuck timer', column='todo', outlier='true')   # MCP clients send string booleans
+        self.assertTrue(o['outlier'])
+        self.assertNotIn('outlier', self.post(title='plain', column='todo'))
+        self.assertEqual([c['id'] for c in self.get('/api/cards?outlier=true')['cards']], [o['id']])
+        self.assertEqual(self.get('/api/cards?outlier=false')['total'], 5 + 1)
+        board = self.get('/api/board')
+        self.assertEqual([k['id'] for col in board['columns'] for k in col['cards'] if k.get('outlier')], [o['id']])
+        self.assertNotIn('outlier', self.put(o['id'], outlier=False))
+        self.assertTrue(self.put(o['id'], outlier='true')['outlier'])
+        self.assertTrue(self.put(o['id'], title='renamed')['outlier'])   # other edits keep the flag
+        self.assertNotIn('outlier', self.put(o['id'], outlier='false'))
+
     def test_bad_paging_is_rejected(self):
         for q in ('limit=-1', 'limit=abc', 'offset=-3'):
             self.assertEqual(self.c.get('/api/cards?' + q).status_code, 400, q)
@@ -302,6 +315,12 @@ class McpTests(Base):
         result = r.get_json()['result']
         self.assertFalse(result['isError'], result)
         return result.get('structuredContent')
+
+    def test_outlier_flag_over_mcp(self):
+        o = self.call('create_card', title='stuck timer', outlier='true')
+        self.assertTrue(o['outlier'])
+        self.assertEqual([c['id'] for c in self.call('list_cards', outlier='true')['cards']], [o['id']])
+        self.assertNotIn('outlier', self.call('update_card', id=o['id'], outlier='false'))
 
     def test_list_cards_limit_and_string_arguments(self):
         out = self.call('list_cards', column='todo', limit='1')
@@ -2530,6 +2549,23 @@ class ProjectSummaryTests(Base):
         alpha = stats['by_project']['Alpha']['estimate_error']
         self.assertEqual(alpha['original']['ratio'], 1.4)
         self.assertEqual(stats['by_project']['Beta']['estimate_error']['final']['cards'], 0)
+
+    def test_outlier_cards_stay_out_of_the_estimate_ratios_and_are_counted(self):
+        self.estimate(**{self.a: (300, 600), self.b: (None, 30)})
+        self.c.put(f'/api/card/{self.a}', json={'outlier': 'true'})
+        with db.read() as conn:
+            stats = db.card_stats(conn, now='2026-11-20T12:00:00Z')
+        self.assertTrue(next(r for r in stats['cards'] if r['id'] == self.a)['outlier'])
+        final = stats['summary']['estimate_error']
+        self.assertEqual(final['final'], {'cards': 1, 'estimated_minutes': 30, 'worked_minutes': 60, 'ratio': 2.0})
+        self.assertEqual(final['original']['cards'], 0)
+        self.assertEqual(final['excluded_outliers'], 1)
+        self.assertEqual(stats['by_project']['Alpha']['estimate_error']['excluded_outliers'], 1)
+        self.assertEqual(self.summary()['estimates']['final']['cards'], 1)   # the project summary skips it too
+        self.c.put(f'/api/card/{self.a}', json={'outlier': False})
+        with db.read() as conn:
+            back = db.card_stats(conn, now='2026-11-20T12:00:00Z')['summary']['estimate_error']
+        self.assertEqual((back['final']['ratio'], back['excluded_outliers']), (0.76, 0))
 
     def test_estimate_error_over_the_api(self):
         self.estimate(**{self.a: (300, 600)})

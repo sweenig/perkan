@@ -96,6 +96,8 @@ def _sanitize_card(card):
     sanitized['tags'] = _clean_tags(card.get('tags'))
     if _truthy(card.get('meeting')):
         sanitized['meeting'] = True
+    if _truthy(card.get('outlier')):
+        sanitized['outlier'] = True
     for key in ('original_estimate', 'final_estimate'):
         try:
             minutes = _estimate_minutes(card.get(key))
@@ -660,6 +662,7 @@ def get_cards():
             assignee=args.get('assignee') or None, tag=args.get('tag') or None, query=args.get('query') or None,
             limit=limit, offset=offset or 0, include_hidden=_truthy(args.get('include_hidden')),
             meeting=_truthy(args.get('meeting')) if args.get('meeting') not in (None, '') else None,
+            outlier=_truthy(args.get('outlier')) if args.get('outlier') not in (None, '') else None,
             sprint=args.get('sprint') or None, include_closed=_truthy(args.get('include_closed')))
     return jsonify({'cards': cards, 'total': total})
 
@@ -686,6 +689,7 @@ def create_card():
     links = _clean_links(data.get('links'))
     tags = _clean_tags(data.get('tags'))
     meeting = _truthy(data.get('meeting'))
+    outlier = _truthy(data.get('outlier'))
     position = _int_or_none(data.get('position'))  # optional index within the column
     if not title:
         return jsonify({'error': 'title required'}), 400
@@ -710,6 +714,8 @@ def create_card():
         }
         if meeting:
             card['meeting'] = True
+        if outlier:
+            card['outlier'] = True
         try:
             _apply_estimates(card, data)
         except ValueError as err:
@@ -824,6 +830,11 @@ def update_card(card_id):
                 card_obj['meeting'] = True
             else:
                 card_obj.pop('meeting', None)
+        if 'outlier' in data:
+            if _truthy(data['outlier']):
+                card_obj['outlier'] = True
+            else:
+                card_obj.pop('outlier', None)
         try:
             _apply_estimates(card_obj, data)
         except ValueError as err:

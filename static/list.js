@@ -84,7 +84,7 @@ function listCreateTableRow(card, index, projectMap) {
   const titleCell = document.createElement('td');
   titleCell.className = 'list-cell list-cell-title';
   titleCell.innerHTML = `
-    <div class="list-cell-content">${card.meeting ? '<span class="card-meeting" title="This card is a meeting on the calendar" aria-label="Meeting">📅</span> ' : ''}${listEscapeHtml(card.title)}</div>
+    <div class="list-cell-content">${card.meeting ? '<span class="card-meeting" title="This card is a meeting on the calendar" aria-label="Meeting">📅</span> ' : ''}${card.outlier ? '<span class="card-outlier" title="Outlier: its minutes worked are skipped in estimates" aria-label="Outlier">⚠</span> ' : ''}${listEscapeHtml(card.title)}</div>
     ${tagChipsHtml(card.tags)}
   `;
   row.appendChild(titleCell);

@@ -214,6 +214,15 @@
     meetingLabel.append(meeting, document.createTextNode('Is a meeting on the calendar'));
     side.appendChild(meetingLabel);
 
+    const outlierLabel = el('label', 'card-page-meeting card-page-outlier');
+    const outlier = el('input');
+    outlier.type = 'checkbox';
+    outlier.id = 'cpOutlier';
+    outlier.checked = !!card.outlier;
+    outlierLabel.title = "The minutes worked on this card are known to be wrong: estimate statistics skip it";
+    outlierLabel.append(outlier, document.createTextNode('Outlier: skip its minutes worked in estimates'));
+    side.appendChild(outlierLabel);
+
     grid.append(main, side);
     left.appendChild(grid);
 
@@ -241,7 +250,7 @@
     // The form's values in the shape PerkanCard expects (the same call the board's edit dialog makes).
     const formValues = (newTitle, links) => ({
       title: newTitle, description: desc.value, project: project.value.trim(), assignee: assignee.value.trim(),
-      tags: tags.value, meeting: meeting.checked, links,
+      tags: tags.value, meeting: meeting.checked, outlier: outlier.checked, outlierInitial: !!card.outlier, links,
       original: orig.value, originalInitial: card.original_estimate == null ? '' : card.original_estimate,
       originalLocked: !!card.original_locked,
       final: fin.value, finalInitial: card.final_estimate == null ? '' : card.final_estimate,

@@ -110,6 +110,9 @@ def _with_query(path, args, names):
     return path + ('?' + urlencode(params) if params else '')
 
 
+_OUTLIER_PROP = {'type': 'boolean', 'description': "True when the card's minutes worked are known to be wrong (for example a timer left running in In Progress overnight), so estimate statistics skip it. Default false; flag it only on a finished card whose time is a mistake, never because the work simply took long or short. Shown with a badge; list_cards can filter on it."}
+
+
 def _tool_get_board(args):
     return _api('GET', _with_query('/api/board', args, ['include_hidden', 'include_closed']))
 
@@ -117,7 +120,7 @@ def _tool_get_board(args):
 def _tool_list_cards(args):
     return _api('GET', _with_query('/api/cards', args,
                                    ['column', 'project', 'assignee', 'query', 'limit', 'offset', 'include_hidden',
-                                    'sprint', 'include_closed', 'meeting', 'tag']))
+                                    'sprint', 'include_closed', 'meeting', 'outlier', 'tag']))
 
 
 def _tool_create_card(args):
@@ -316,6 +319,7 @@ TOOLS = [
            'project': dict(_STR, description='Project name.'),
            'assignee': _STR,
            'meeting': {'type': 'boolean', 'description': 'true: only meeting cards; false: only other cards.'},
+           'outlier': {'type': 'boolean', 'description': 'true: only cards flagged as outliers; false: only unflagged cards.'},
            'tag': dict(_STR, description='Only cards carrying this tag (case-insensitive).'),
            'sprint': dict(_SPRINT_ARG, description='Only cards in this sprint: an id, "active" or "backlog". '
                                                     'Includes done cards of closed sprints.'),
@@ -336,6 +340,7 @@ TOOLS = [
            'project': _STR, 'assignee': _STR, 'color': dict(_STR, description='Hex color; ignored if project set.'),
            'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
            'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'},
+           'outlier': _OUTLIER_PROP,
            **_ESTIMATE_PROPS, **_BACKDATE_PROPS}, ['title']),
      _tool_create_card),
     ('update_card', "Update a card's fields, move it to another column, and/or reorder it. "
@@ -356,6 +361,7 @@ TOOLS = [
            'position': {'type': 'integer', 'description': 'Index among the destination column\'s other cards (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': _STR, 'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
            'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'},
+           'outlier': _OUTLIER_PROP,
            **_ESTIMATE_PROPS, **_BACKDATE_PROPS, **_CLOSE_PROPS}, ['id']),
      _tool_update_card),
     ('get_card_history', "A card's column-change history, oldest first (from/to column ids, UTC timestamp, "
@@ -410,7 +416,7 @@ TOOLS = [
                        'and original_error / final_error (worked divided by the estimate: 1 = on target, above 1 it took '
                        'longer; missing when there is no estimate or no worked time). summary and each by_project entry '
                        'have estimate_error {original, final}, each {cards, estimated_minutes, worked_minutes, ratio}, '
-                       'counting only cards with that estimate and worked time (unestimated cards are left out, not zero).',
+                       'counting only cards with that estimate and worked time (unestimated cards are left out, not zero), and skipping cards flagged as outliers (outlier: true); excluded_outliers says how many estimated cards with worked time were skipped.',
      _obj({'project': _STR,
            'sprint': dict(_SPRINT_ARG, description='Only cards in this sprint (id, "active" or "backlog"). '
                                                     'by_sprint always summarises sprints: committed (the set at the start), '

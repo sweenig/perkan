@@ -183,6 +183,10 @@ test('saveBody: only changed estimates and an asked-for close are sent; a locked
     assert.equal(body({ closeAfter: '15' }).close_after_minutes, 15);
     assert.equal(body({ cancelClose: true }).close_at, null);
     assert.equal(body({ closeAfter: '15', cancelClose: true }).close_after_minutes, 15);
+    assert.equal('outlier' in plain, false);                                  // an untouched flag is not sent
+    assert.equal(body({ outlier: true, outlierInitial: false }).outlier, true);
+    assert.equal(body({ outlier: false, outlierInitial: true }).outlier, false);
+    assert.equal('outlier' in body({ outlier: true, outlierInitial: true }), false);
     p.close();
   });
 });
