@@ -17,6 +17,12 @@ for name, url in (('board', '/'), ('list', '/list'), ('sprints', '/sprints'), ('
     with open(os.path.join(out, name + '.html'), 'wb') as f:
         f.write(r.data)
 
+# the blank card page (New Task): /card/new
+r = client.get('/card/new')
+assert r.status_code == 200, r.status_code
+with open(os.path.join(out, 'cardnew.html'), 'wb') as f:
+    f.write(r.data)
+
 # the card page is rendered with a card that exists, so its script loads the card instead of the "not found" message
 with app.app.test_request_context('/card/c1'):
     with open(os.path.join(out, 'card.html'), 'w', encoding='utf-8') as f:

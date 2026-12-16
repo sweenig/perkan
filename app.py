@@ -593,6 +593,12 @@ def settings_view():
     return render_template('settings.html', version=APP_VERSION)
 
 
+@app.route('/card/new')
+def new_card_page():
+    """A blank card page: the form that creates a card (`?column=` and `?project=` pre-fill it)."""
+    return render_template('card.html', card_id='', found=True, is_new=True)
+
+
 @app.route('/card/<card_id>')
 def card_page(card_id):
     """One card as a full page with its own URL. An unknown or deleted id gets the same page with a 404 status,

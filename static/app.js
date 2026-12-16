@@ -389,9 +389,9 @@ function createCardElement(card, projectMap, working) {
       </div>
       <div class="card-footer-right">
         ${working ? `<button type="button" class="card-backdate" title="I started earlier: move this card's start back by some minutes" aria-label="Back-date the start of this card">⏪</button>` : ''}
-        <a class="card-open" href="/card/${encodeURIComponent(card.id)}" draggable="false" title="Open as a page" aria-label="Open this card as a page">↗</a>
+        <a class="card-open edit" href="/card/${encodeURIComponent(card.id)}" draggable="false" title="Edit card: opens its page" aria-label="Edit this card on its page">✏️</a>
+        <button type="button" class="card-actions" title="Card actions: duplicate, split, merge, delete" aria-label="Card actions">⋯</button>
         <button type="button" class="card-toggle" title="${cardToggleLabel(truncated)}" aria-label="${cardToggleLabel(truncated)}">${expandIconSvg(truncated)}</button>
-        <button class="edit" title="Edit card">✏️</button>
       </div>
     </div>
   `;
@@ -468,9 +468,10 @@ function createCardElement(card, projectMap, working) {
     toggle.setAttribute('aria-label', cardToggleLabel(nowTruncated));
   });
 
-  el.querySelector('.edit').addEventListener('click', async (ev) => {
+  el.querySelector('.card-open').addEventListener('click', (ev) => { ev.stopPropagation(); });
+  el.querySelector('.card-actions').addEventListener('click', async (ev) => {
     ev.stopPropagation();
-    await openCardEditModal(card);
+    await openCardActions(card);
   });
 
   const projectBadge = el.querySelector('.card-project');
@@ -675,7 +676,7 @@ async function render(options = {}){
     addBtn.title = 'Add card';
     addBtn.textContent = '+';
     addBtn.addEventListener('click', ()=>{
-      openCardModal(col.id);
+      location.href = '/card/new?column=' + encodeURIComponent(col.id) + (readProjectParam() ? '&project=' + encodeURIComponent(readProjectParam()) : '');
     });
     colEl.appendChild(addBtn);
 
@@ -698,196 +699,9 @@ async function render(options = {}){
     lastGroup = col.stack_group || 1;
   }
 
-  refreshProjectInputs();
 }
 
 // Global add removed: use per-column + buttons to add cards.
-
-const projectPickerRegistry = new Map();
-let projectPickerDocListenerAttached = false;
-
-function getProjectNames(){
-  if(!latestBoard) return [];
-  const seen = new Set();
-  const names = [];
-  if(Array.isArray(latestBoard.projects)){
-    latestBoard.projects.forEach(proj => {
-      const name = proj && proj.name ? proj.name.trim() : '';
-      if(name && !seen.has(name)){
-        seen.add(name);
-        names.push(name);
-      }
-    });
-  }
-  if(Array.isArray(latestBoard.columns)){
-    latestBoard.columns.forEach(col => {
-      if(!Array.isArray(col.cards)) return;
-      col.cards.forEach(card => {
-        const projectName = card && card.project ? card.project.trim() : '';
-        if(projectName && !seen.has(projectName)){
-          seen.add(projectName);
-          names.push(projectName);
-        }
-      });
-    });
-  }
-  return names;
-}
-
-function populateProjectInput(inputEl, selectedValue){
-  if(!inputEl) return;
-  inputEl.value = selectedValue || '';
-  const state = projectPickerRegistry.get(inputEl.id);
-  if(state){
-    buildProjectPickerMenu(state);
-  }
-}
-
-function buildProjectPickerMenu(state){
-  if(!state) return;
-  const names = getProjectNames();
-  const filter = (state.input.value || '').trim().toLowerCase();
-  const ordered = [];
-  if(filter){
-    const matches = [];
-    const remainder = [];
-    names.forEach(name => {
-      const match = name.toLowerCase().includes(filter);
-      (match ? matches : remainder).push({name, match});
-    });
-    ordered.push(...matches, ...remainder);
-  } else {
-    names.forEach(name => ordered.push({name, match:false}));
-  }
-  state.menu.innerHTML = '';
-  if(!ordered.length){
-    const empty = document.createElement('div');
-    empty.className = 'project-option empty';
-    empty.textContent = 'No saved projects yet';
-    state.menu.appendChild(empty);
-    return;
-  }
-  ordered.forEach(item => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'project-option' + (item.match ? ' match' : '');
-    btn.textContent = item.name;
-    btn.addEventListener('click', () => {
-      state.input.value = item.name;
-      state.input.dispatchEvent(new Event('input', {bubbles:true}));
-      closeProjectPicker(state);
-      state.skipNextFocusOpen = true;
-      setTimeout(() => state.input.focus(), 0);
-    });
-    state.menu.appendChild(btn);
-  });
-}
-
-function openProjectPicker(state){
-  if(!state) return;
-  buildProjectPickerMenu(state);
-  state.menu.classList.remove('hidden');
-  state.toggle.setAttribute('aria-expanded', 'true');
-  state.open = true;
-}
-
-function closeProjectPicker(state){
-  if(!state) return;
-  state.menu.classList.add('hidden');
-  state.toggle.setAttribute('aria-expanded', 'false');
-  state.open = false;
-  state.suppressBlur = false;
-}
-
-function registerProjectPicker(inputId){
-  if(projectPickerRegistry.has(inputId)) return projectPickerRegistry.get(inputId);
-  const wrapper = document.querySelector(`.project-picker[data-project-input="${inputId}"]`);
-  const input = document.getElementById(inputId);
-  if(!wrapper || !input) return null;
-  const menu = wrapper.querySelector(`[data-project-menu="${inputId}"]`);
-  const toggle = wrapper.querySelector(`[data-project-toggle="${inputId}"]`);
-  if(!menu || !toggle) return null;
-  const state = {input, menu, toggle, wrapper, open:false, suppressBlur:false, skipNextFocusOpen:false};
-  projectPickerRegistry.set(inputId, state);
-
-  input.addEventListener('focus', () => {
-    if(state.skipNextFocusOpen){
-      state.skipNextFocusOpen = false;
-      return;
-    }
-    openProjectPicker(state);
-  });
-  input.addEventListener('input', () => {
-    buildProjectPickerMenu(state);
-    if(!state.open){
-      openProjectPicker(state);
-    }
-  });
-  input.addEventListener('keydown', (e) => {
-    if(e.key === 'ArrowDown'){
-      e.preventDefault();
-      openProjectPicker(state);
-      focusFirstProjectOption(state);
-    } else if(e.key === 'Escape'){
-      closeProjectPicker(state);
-    }
-  });
-  input.addEventListener('blur', () => {
-    if(state.suppressBlur) return;
-    setTimeout(() => {
-      if(!state.suppressBlur){
-        closeProjectPicker(state);
-      }
-    }, 120);
-  });
-
-  toggle.addEventListener('click', (e) => {
-    e.preventDefault();
-    if(state.open){
-      closeProjectPicker(state);
-    } else {
-      openProjectPicker(state);
-      input.focus();
-    }
-  });
-
-  menu.addEventListener('mousedown', (e) => {
-    state.suppressBlur = true;
-    e.stopPropagation();
-  });
-  menu.addEventListener('mouseup', (e) => {
-    e.stopPropagation();
-    setTimeout(() => {
-      state.suppressBlur = false;
-      input.focus();
-    }, 0);
-  });
-
-  if(!projectPickerDocListenerAttached){
-    document.addEventListener('mousedown', (evt) => {
-      projectPickerRegistry.forEach(pickerState => {
-        if(pickerState.open && !pickerState.wrapper.contains(evt.target)){
-          closeProjectPicker(pickerState);
-        }
-      });
-    });
-    projectPickerDocListenerAttached = true;
-  }
-
-  return state;
-}
-
-function focusFirstProjectOption(state){
-  if(!state || !state.menu) return;
-  const firstBtn = state.menu.querySelector('button.project-option');
-  if(firstBtn){
-    firstBtn.focus();
-  }
-}
-
-function refreshProjectInputs(){
-  projectPickerRegistry.forEach(state => buildProjectPickerMenu(state));
-}
 
 const sprintOnlyBtn = document.getElementById('sprintOnlyBtn');
 if(sprintOnlyBtn && document.getElementById('board')){
@@ -945,346 +759,83 @@ if(truncateBtn){
   }
 }
 
-// close modal when clicking backdrop
-document.addEventListener('click', (e)=>{
-  // card modal backdrop
-  const cardModal = document.getElementById('cardModal');
-  if(cardModal && e.target.classList.contains('modal-backdrop')) cardModal.classList.add('hidden');
-  // card edit modal backdrop
-  const cardEditModal = document.getElementById('cardEditModal');
-  if(cardEditModal && e.target.classList.contains('modal-backdrop')) cardEditModal.classList.add('hidden');
-});
-
-// Card edit modal
-const cardEditModal = document.createElement('div');
-cardEditModal.id = 'cardEditModal';
-cardEditModal.className = 'modal hidden';
-cardEditModal.innerHTML = `
+// Card actions dialog: what can be done with a card (open it, copy its link, duplicate, split, merge, delete).
+// Editing a card's fields happens on its page (/card/<id>); a new card starts from /card/new.
+const cardActionsModal = document.createElement('div');
+cardActionsModal.id = 'cardActionsModal';
+cardActionsModal.className = 'modal hidden';
+cardActionsModal.innerHTML = `
   <div class="modal-backdrop"></div>
   <div class="modal-content">
-    <h2 id="editCardModalTitle">Edit Task</h2>
-    <div class="card-form">
-      <label>Title:</label>
-      <input id="editCardTitle" placeholder="Card title" />
-      <label>Project:</label>
-      <div class="project-picker" data-project-input="editCardProject">
-        <input id="editCardProject" class="modal-input project-input" placeholder="Select or type a project" autocomplete="off" />
-        <button type="button" class="project-picker-toggle" data-project-toggle="editCardProject" aria-label="Show saved projects">▼</button>
-        <div class="project-picker-dropdown hidden" data-project-menu="editCardProject"></div>
-      </div>
-      <label>Assignee:</label>
-      <input id="editCardAssignee" class="modal-input" placeholder="Assignee (optional)" />
-      <label>Tags:</label>
-      <input id="editCardTags" class="modal-input" placeholder="Tags, separated by commas (optional)" />
-      <label>Original estimate (minutes):</label>
-      <input id="editCardOriginalEstimate" class="modal-input" type="number" min="0" step="1" placeholder="Minutes (optional)" />
-      <small id="editCardOriginalHint" class="link-hint" style="display:none">Locked: the card has been in an active sprint.</small>
-      <label>Final estimate (minutes):</label>
-      <input id="editCardFinalEstimate" class="modal-input" type="number" min="0" step="1" placeholder="Minutes (optional)" />
-      <small id="editCardFinalHint" class="link-hint" style="display:none"></small>
-      <label>Close after (minutes):</label>
-      <input id="editCardCloseAfter" class="modal-input" type="number" min="1" step="1" placeholder="Minutes (optional): close the card automatically" />
-      <small id="editCardCloseHint" class="link-hint" style="display:none"><span id="editCardCloseAt"></span> <button type="button" id="editCardCloseCancel" class="link-button">Cancel</button></small>
-      <label class="meeting-check"><input type="checkbox" id="editCardMeeting" /> Is a meeting on the calendar</label>
-      <label class="meeting-check" title="The minutes worked on this card are known to be wrong: estimate statistics skip it"><input type="checkbox" id="editCardOutlier" /> Outlier: skip its minutes worked in estimates</label>
-      <label>Description:</label>
-      <textarea id="editCardDesc" placeholder="Description (optional)"></textarea>
-      <div id="editCardTimeline" class="timeline-section" style="display:none"></div>
-      <div class="links-section">
-        <div class="links-header">
-          <span>Links</span>
-          <button type="button" id="addLinkRowBtn">+ Link</button>
-        </div>
-        <div id="linkRowsContainer" class="link-rows"></div>
-        <small class="link-hint">Add shortcuts to docs, tickets, or other resources. Leave both fields empty to remove a row.</small>
-      </div>
-      <div class="modal-actions"><button id="editCardSaveBtn">Save</button> <button id="editCardSplitBtn" style="display:none" title="Split this task into two">Split</button> <button id="editCardDuplicateBtn" style="display:none">Duplicate</button> <button id="editCardMergeBtn" type="button" style="display:none" title="Merge this task into another card in the same column">Merge into…</button> <button id="editCardDeleteBtn" class="delete-btn" style="display:none">Delete</button> <button id="editCardCancelBtn">Cancel</button> <a id="editCardOpenPage" class="view-link" href="#" style="display:none" title="Open this card as its own page">↗ Open page</a> <button id="editCardCopyLinkBtn" type="button" style="display:none" title="Copy the direct link to this card">🔗 Copy link</button></div>
+    <h2>Card actions</h2>
+    <p id="cardActionsTitle" class="card-actions-title"></p>
+    <div class="modal-actions card-actions-list">
+      <a id="cardActionOpen" class="view-link" href="#" title="Open this card as its own page, where its fields are edited">↗ Open page</a>
+      <button id="cardActionCopyLink" type="button" title="Copy the direct link to this card">🔗 Copy link</button>
+      <button id="cardActionDuplicate" type="button">Duplicate</button>
+      <button id="cardActionSplit" type="button" title="Split this task into two">Split</button>
+      <button id="cardActionMerge" type="button" title="Merge this task into another card in the same column">Merge into…</button>
+      <button id="cardActionDelete" type="button" class="delete-btn">Delete</button>
+      <button id="cardActionClose" type="button">Close</button>
     </div>
   </div>
 `;
-document.body.appendChild(cardEditModal);
-registerProjectPicker('editCardProject');
+document.body.appendChild(cardActionsModal);
 
-function createLinkRowElement(link, containerRef){
-  return PerkanCard.linkRow(link, containerRef || document.getElementById('linkRowsContainer'));
-}
-
-function renderLinkRows(links){
-  const container = document.getElementById('linkRowsContainer');
-  if(!container) return;
-  container.innerHTML = '';
-  if(links && links.length){
-    links.forEach(link => container.appendChild(createLinkRowElement(link)));
-  } else {
-    container.appendChild(createLinkRowElement({}));
-  }
-}
-
-function collectLinkRows(){
-  const container = document.getElementById('linkRowsContainer');
-  if(!container) return [];
-  const links = [];
-  container.querySelectorAll('.link-row').forEach(row => {
-    const text = row.querySelector('.link-text').value.trim();
-    const url = row.querySelector('.link-url').value.trim();
-    if(!text && !url) return;
-    if(!url) return;
-    links.push({text: text || url, url});
-  });
-  return links;
-}
-
-document.getElementById('addLinkRowBtn').addEventListener('click', () => {
-  const container = document.getElementById('linkRowsContainer');
-  if(container){
-    container.appendChild(createLinkRowElement({}));
-  }
-});
-// 268 -> "4 h 28 m", 0 -> "< 1 min", 1500 -> "1 d 1 h"
-function fmtDuration(min){
-  if(min < 1) return '< 1 min';
-  const d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60), m = min % 60;
-  if(d) return h ? `${d} d ${h} h` : `${d} d`;
-  if(h) return m ? `${h} h ${m} m` : `${h} h`;
-  return `${m} m`;
-}
-
-// "Time in each column": wall-clock time per column from the card's history (not active effort)
-function timeInColumnsHtml(t){
-  if(!t) return '';
-  if(!t.known){
-    return '<div class="timeline-times"><small class="link-hint">Time in each column is unknown: no recorded column history.</small></div>';
-  }
-  const hasWork = t.columns.some(c => c.counts_as_work);
-  const rows = t.columns.map(c =>
-    `<li><span class="tt-col">${escapeHtml(c.title)}${c.counts_as_work ? ' <span class="tt-work" title="Counts as work">work</span>' : ''}</span>` +
-    `<span class="tt-val">${fmtDuration(c.minutes)}${c.stays > 1 ? ` <span class="tt-stays">(${c.stays} stays)</span>` : ''}</span></li>`).join('');
-  return `<div class="timeline-times">
-      <div class="timeline-subheader">Time in each column <span class="tt-note">wall-clock, up to now</span></div>
-      <ul class="timeline-time-list">${rows}</ul>
-      ${hasWork ? `<div class="timeline-dates"><span>Time spent on work: <b>${fmtDuration(t.work_minutes)}</b></span></div>` : ''}
-    </div>`;
-}
-
-async function renderCardTimeline(card, isNew){
-  const box = document.getElementById('editCardTimeline');
-  box.style.display = 'none';
-  box.innerHTML = '';
-  if(isNew || !card.id) return;
-  try {
-    const res = await fetch('/api/card/' + card.id + '/history');
-    if(!res.ok) return;
-    const h = await res.json();
-    if(document.getElementById('cardEditModal').dataset.cardId !== card.id) return;   // modal moved on
-    const titles = {};
-    ((latestBoard && latestBoard.columns) || []).forEach(c => { titles[c.id] = c.title; });
-    const name = id => id ? escapeHtml(titles[id] || id) : '—';
-    const rows = h.history.map(e =>
-      `<li><span class="tl-at">${fmtDateTime(e.at)}</span> ${e.from ? name(e.from) + ' → ' : 'Created in '}${name(e.to)}` +
-      `<span class="tl-src">${escapeHtml(e.source)}</span></li>`).join('');
-    const notes = (h.notes || []).map(n =>
-      `<li data-note-id="${n.id}"><span class="tl-at">${fmtDateTime(n.at)}</span> <span class="note-text">${escapeHtml(n.text)}</span>` +
-      `<span class="tl-src">${escapeHtml(n.source)}</span>${n.edited_at ? `<span class="tl-edited" title="Edited ${escapeHtml(fmtDateTime(n.edited_at))}">edited ${escapeHtml(fmtDateTime(n.edited_at))}</span>` : ''}` +
-      `<span class="note-tools"><button type="button" class="note-edit" title="Edit this note" aria-label="Edit this note">✏️</button>` +
-      `<button type="button" class="note-del" title="Delete this note" aria-label="Delete this note">🗑️</button></span></li>`).join('');
-    box.innerHTML = `
-      <div class="timeline-header"><span>Notes</span></div>
-      <div class="note-add"><textarea class="note-add-area" rows="2" placeholder="Add a note…" aria-label="New note"></textarea> <button type="button" class="note-add-btn">Add note</button></div>
-      ${notes ? `<ul class="timeline-list notes-list">${notes}</ul>` : ''}
-      <div class="timeline-header"><span>Timeline</span></div>
-      <div class="timeline-dates">
-        <span>Created: <b>${h.created_at ? fmtDay(h.created_at) : '—'}</b></span>
-        <span>Started: <b>${h.started_at ? fmtDay(h.started_at) : '—'}</b></span>
-        <span>Completed: <b>${h.completed_at ? fmtDay(h.completed_at) : '—'}</b></span>
-      </div>
-      ${h.column_since ? `<div class="timeline-dates"><span>In ${name(h.column)} since <b>${fmtDay(h.column_since)}</b></span></div>` : ''}
-      ${timeInColumnsHtml(h.time_in_columns)}
-      ${rows ? `<ul class="timeline-list">${rows}</ul>` : '<small class="link-hint">No column changes recorded yet.</small>'}`;
-    box.style.display = '';
-    wireNoteTools(box, card);
-    wireNoteAdd(box, card);
-  } catch(err) { /* history is informational; the modal works without it */ }
-}
-// "Add note" in the edit modal: POST /api/card/<id>/notes, then redraw the notes. Ctrl+Enter adds too.
-function wireNoteAdd(box, card){
-  const area = box.querySelector('.note-add-area');
-  const btn = box.querySelector('.note-add-btn');
-  const submit = async () => {
-    const text = area.value.trim();
-    if(!text){ area.focus(); return; }
-    btn.disabled = true;
-    try {
-      const res = await fetch('/api/card/' + encodeURIComponent(card.id) + '/notes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text})});
-      if(!res.ok){
-        let why = res.statusText;
-        try { why = (await res.json()).error || why; } catch(e) { /* keep the status text */ }
-        alert('Could not add the note: ' + why);
-        return;
-      }
-      await renderCardTimeline(card, false);
-    } finally { btn.disabled = false; }
-  };
-  btn.addEventListener('click', submit);
-  area.addEventListener('keydown', e => { if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); submit(); } });
-}
-// Edit and delete buttons on the notes in the edit modal: PUT/DELETE /api/card/<id>/notes/<note id>, then redraw.
-function wireNoteTools(box, card){
-  const noteUrl = li => '/api/card/' + encodeURIComponent(card.id) + '/notes/' + li.dataset.noteId;
-  const report = async res => {
-    let why = res.statusText;
-    try { why = (await res.json()).error || why; } catch(e) { /* keep the status text */ }
-    alert('Could not change the note: ' + why);
-  };
-  box.querySelectorAll('li[data-note-id]').forEach(li => {
-    li.querySelector('.note-del').addEventListener('click', async () => {
-      if(!confirm('Delete this note? It is removed completely.')) return;
-      const res = await fetch(noteUrl(li), {method: 'DELETE'});
-      if(!res.ok){ await report(res); return; }
-      renderCardTimeline(card, false);
-    });
-    li.querySelector('.note-edit').addEventListener('click', () => {
-      const textEl = li.querySelector('.note-text');
-      const area = document.createElement('textarea');
-      area.className = 'note-edit-area';
-      area.value = textEl.textContent;
-      const row = document.createElement('div');
-      row.className = 'note-edit-actions';
-      row.innerHTML = '<button type="button" class="note-save">Save</button> <button type="button" class="note-cancel">Cancel</button>';
-      textEl.replaceWith(area);
-      li.appendChild(row);
-      area.focus();
-      row.querySelector('.note-cancel').addEventListener('click', () => { area.replaceWith(textEl); row.remove(); });
-      row.querySelector('.note-save').addEventListener('click', async () => {
-        const text = area.value.trim();
-        if(!text){ alert('A note cannot be empty. Use delete to remove it.'); return; }
-        const res = await fetch(noteUrl(li), {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text})});
-        if(!res.ok){ await report(res); return; }
-        renderCardTimeline(card, false);
-      });
-    });
-  });
-}
-async function openCardEditModal(card, isNew = false){
-  if(!latestBoard){
-    await fetchBoard();
-  }
-  const modal = document.getElementById('cardEditModal');
-  modal.dataset.cardId = card.id;
-  modal.dataset.isNew = isNew;
-  modal.dataset.column = card.column || ((latestBoard.columns || []).find((c) => (c.cards || []).some((x) => x.id === card.id)) || {}).id || '';
-  resetMergePanel();
-  document.getElementById('editCardTitle').value = card.title || '';
-  document.getElementById('editCardDesc').value = card.description || '';
-  document.getElementById('editCardAssignee').value = card.assignee || '';
-  document.getElementById('editCardMeeting').checked = !!card.meeting;
-  document.getElementById('editCardOutlier').checked = !!card.outlier;
-  document.getElementById('editCardOutlier').dataset.initial = card.outlier ? '1' : '';
-  const origInput = document.getElementById('editCardOriginalEstimate');
-  origInput.value = card.original_estimate == null ? '' : card.original_estimate;
-  origInput.disabled = !!card.original_locked;
-  origInput.dataset.initial = origInput.value;
-  document.getElementById('editCardOriginalHint').style.display = card.original_locked ? '' : 'none';
-  const finInput = document.getElementById('editCardFinalEstimate');
-  finInput.value = card.final_estimate == null ? '' : card.final_estimate;
-  finInput.dataset.initial = finInput.value;
-  const finHint = document.getElementById('editCardFinalHint');
-  finHint.textContent = PerkanCard.finalEstimateHint(card);
-  finHint.style.display = finHint.textContent ? '' : 'none';
-  const closeAfter = document.getElementById('editCardCloseAfter');
-  closeAfter.value = '';
-  modal.dataset.cancelClose = '';
-  const closeHint = document.getElementById('editCardCloseHint');
-  closeHint.style.display = card.close_at ? '' : 'none';
-  document.getElementById('editCardCloseCancel').style.display = card.close_at ? '' : 'none';
-  document.getElementById('editCardCloseAt').textContent = PerkanCard.closeHint(card, fmtDateTime);
-  document.getElementById('editCardTags').value = (card.tags || []).join(', ');
-  const editProjectInput = document.getElementById('editCardProject');
-  populateProjectInput(editProjectInput, card.project || '');
-  renderLinkRows(card.links || []);
-  renderCardTimeline(card, isNew);
-
-  // Update title with more prominent styling
-  const titleEl = document.getElementById('editCardModalTitle');
-  if(isNew){
-    titleEl.textContent = '✨ New Task';
-    titleEl.style.color = '#4ade80';
-    titleEl.style.padding = '8px 12px';
-    titleEl.style.backgroundColor = 'rgba(74, 222, 128, 0.1)';
-    titleEl.style.borderRadius = '6px';
-    titleEl.style.display = 'inline-block';
-    document.getElementById('editCardDuplicateBtn').style.display = 'none';
-    document.getElementById('editCardMergeBtn').style.display = 'none';
-    document.getElementById('editCardDeleteBtn').style.display = 'none';
-    document.getElementById('editCardSplitBtn').style.display = 'none';
-    document.getElementById('editCardOpenPage').style.display = 'none';
-    document.getElementById('editCardCopyLinkBtn').style.display = 'none';
-  } else {
-    titleEl.textContent = 'Edit Task';
-    titleEl.style.color = '';
-    titleEl.style.padding = '';
-    titleEl.style.backgroundColor = '';
-    titleEl.style.borderRadius = '';
-    titleEl.style.display = '';
-    document.getElementById('editCardDuplicateBtn').style.display = 'inline-block';
-    document.getElementById('editCardMergeBtn').style.display = 'inline-block';
-    document.getElementById('editCardDeleteBtn').style.display = 'inline-block';
-    document.getElementById('editCardSplitBtn').style.display = 'inline-block';
-    const openPage = document.getElementById('editCardOpenPage');
-    openPage.href = '/card/' + encodeURIComponent(card.id);
-    openPage.style.display = 'inline-block';
-    document.getElementById('editCardCopyLinkBtn').style.display = 'inline-block';
-  }
-
-  // apply purple styling to modal
-  const modalContent = modal.querySelector('.modal-content');
-  const modalPurple = '#b78ef5';
-  if(modalContent){
-    modalContent.style.borderColor = modalPurple;
-    modalContent.style.borderWidth = '2px';
-    modalContent.style.backgroundColor = '#0f0f18';
-  }
-
-  modal.classList.remove('hidden');
-  document.getElementById('editCardTitle').focus();
-}
-function closeCardEditModal(){
-  const modal = document.getElementById('cardEditModal');
-  const modalContent = modal.querySelector('.modal-content');
-  if(modalContent){
-    modalContent.style.borderColor = '';
-    modalContent.style.borderWidth = '';
-    modalContent.style.backgroundColor = '';
-  }
-  modal.classList.add('hidden');
-  document.dispatchEvent(new Event('cardEditClosed'));   // pages without a board (sprints) reload on this
-}
-
-document.getElementById('editCardCancelBtn').addEventListener('click', ()=>{ closeCardEditModal(); });
-document.getElementById('editCardCopyLinkBtn').addEventListener('click', (ev)=>{
-  const id = document.getElementById('cardEditModal').dataset.cardId;
-  PerkanCard.copyLink(ev.currentTarget, location.origin + '/card/' + encodeURIComponent(id));
-});
-document.getElementById('editCardDeleteBtn').addEventListener('click', async ()=>{
-  if(!await PerkanCard.remove(document.getElementById('cardEditModal').dataset.cardId)) return;
-  closeCardEditModal();
-  render();
-});
-// "Merge into…" uses the same panel as the card page; its target search is limited to the card's column.
-// The panel is built for the open card (and rebuilt whenever another is opened), under the action buttons.
+let actionsCard = null;
+function actionsColumn(){ return cardActionsModal.dataset.column || ''; }
 let mergePanel = null;
 function resetMergePanel(){
   if(mergePanel){ mergePanel.remove(); mergePanel = null; }
 }
-document.getElementById('editCardMergeBtn').addEventListener('click', ()=>{
-  const modal = document.getElementById('cardEditModal');
+
+async function openCardActions(card){
+  if(!latestBoard) await fetchBoard();
+  actionsCard = card;
+  cardActionsModal.dataset.cardId = card.id;
+  const col = (latestBoard.columns || []).find(c => (c.cards || []).some(x => x.id === card.id));
+  cardActionsModal.dataset.column = card.column || (col ? col.id : '');
+  resetMergePanel();
+  document.getElementById('cardActionsTitle').textContent = card.title || 'Card actions';
+  document.getElementById('cardActionOpen').href = '/card/' + encodeURIComponent(card.id);
+  cardActionsModal.classList.remove('hidden');
+}
+function closeCardActions(){
+  cardActionsModal.classList.add('hidden');
+  document.dispatchEvent(new Event('cardEditClosed'));   // pages without a board (sprints) reload on this
+}
+
+document.addEventListener('click', (e)=>{
+  if(e.target.classList.contains('modal-backdrop') && cardActionsModal.contains(e.target)) closeCardActions();
+});
+document.getElementById('cardActionClose').addEventListener('click', ()=>{ closeCardActions(); });
+document.getElementById('cardActionCopyLink').addEventListener('click', (ev)=>{
+  PerkanCard.copyLink(ev.currentTarget, location.origin + '/card/' + encodeURIComponent(cardActionsModal.dataset.cardId));
+});
+document.getElementById('cardActionDelete').addEventListener('click', async ()=>{
+  if(!await PerkanCard.remove(cardActionsModal.dataset.cardId)) return;
+  closeCardActions();
+  if(document.getElementById('board')) render();
+});
+document.getElementById('cardActionDuplicate').addEventListener('click', async ()=>{
+  const card = actionsCard;
+  const copy = await PerkanCard.duplicate({
+    title: card.title, description: card.description || '', links: card.links || [], project: card.project || '',
+    assignee: card.assignee || '', tags: (card.tags || []).join(', '),
+  }, actionsColumn());
+  if(copy) location.href = '/card/' + encodeURIComponent(copy.id);   // the copy opens on its page, ready to edit
+});
+// "Merge into…" uses the same panel as the card page; its target search is limited to the card's column.
+// The panel is built for the open card (and rebuilt whenever another is opened), under the action buttons.
+document.getElementById('cardActionMerge').addEventListener('click', ()=>{
   if(!mergePanel){
-    const btn = document.createElement('button');   // the panel wants a toggle; the modal's own button is the real one
+    const btn = document.createElement('button');   // the panel wants a toggle; the dialog's own button is the real one
     mergePanel = PerkanMerge.buildMergePanel(btn, {
-      cardId: modal.dataset.cardId,
-      getColumn: () => modal.dataset.column,
-      onMerged: () => { closeCardEditModal(); render(); },
+      cardId: cardActionsModal.dataset.cardId,
+      getColumn: actionsColumn,
+      onMerged: () => { closeCardActions(); if(document.getElementById('board')) render(); },
     });
-    modal.querySelector('.modal-actions').after(mergePanel);
+    cardActionsModal.querySelector('.modal-actions').after(mergePanel);
     mergePanel.hidden = false;
     mergePanel.querySelector('input').focus();
     return;
@@ -1292,168 +843,21 @@ document.getElementById('editCardMergeBtn').addEventListener('click', ()=>{
   mergePanel.hidden = !mergePanel.hidden;
   if(!mergePanel.hidden) mergePanel.querySelector('input').focus();
 });
-// The edit dialog's form values in the shape PerkanCard expects.
-function editCardValues(){
-  const orig = document.getElementById('editCardOriginalEstimate');
-  const fin = document.getElementById('editCardFinalEstimate');
-  return {
-    title: document.getElementById('editCardTitle').value.trim(),
-    description: document.getElementById('editCardDesc').value.trim(),
-    assignee: document.getElementById('editCardAssignee').value.trim(),
-    project: document.getElementById('editCardProject').value,
-    tags: document.getElementById('editCardTags').value,
-    meeting: document.getElementById('editCardMeeting').checked,
-    outlier: document.getElementById('editCardOutlier').checked,
-    outlierInitial: !!document.getElementById('editCardOutlier').dataset.initial,
-    links: collectLinkRows(),
-    original: orig.value, originalInitial: orig.dataset.initial, originalLocked: orig.disabled,
-    final: fin.value, finalInitial: fin.dataset.initial,
-    closeAfter: document.getElementById('editCardCloseAfter').value,
-    cancelClose: document.getElementById('cardEditModal').dataset.cancelClose === '1',
-  };
-}
-function columnOfCard(board, cardId){
-  const col = board.columns.find(c => (c.cards || []).some(x => x.id === cardId));
-  return col ? col.id : null;
-}
-document.getElementById('editCardDuplicateBtn').addEventListener('click', async ()=>{
-  const cardId = document.getElementById('cardEditModal').dataset.cardId;
-  const board = await fetchBoard();
-  const newCard = await PerkanCard.duplicate(editCardValues(), columnOfCard(board, cardId));
-  if(newCard) await openCardEditModal(newCard, true);   // open the copy for editing
-});
-document.getElementById('editCardCloseCancel').addEventListener('click', () => {
-  document.getElementById('cardEditModal').dataset.cancelClose = '1';
-  document.getElementById('editCardCloseAt').textContent = PerkanCard.CLOSE_CANCELLED;
-  document.getElementById('editCardCloseCancel').style.display = 'none';
-});
-document.getElementById('editCardSaveBtn').addEventListener('click', async ()=>{
-  const cardId = document.getElementById('cardEditModal').dataset.cardId;
-  const values = editCardValues();
-  if(!values.title) return alert('title required');
-  try {
-    const res = await PerkanCard.send('PUT', '/api/card/' + encodeURIComponent(cardId), PerkanCard.saveBody(values));
-    if(!res.ok) throw new Error(await PerkanCard.errorText(res, 'Failed to save card'));
-    closeCardEditModal();
-    render();
-  } catch(err) {
-    alert('Error saving card: ' + err.message);
-  }
-});
-
 // Split opens the shared dialog (also used by the card page) over the board.
-document.getElementById('editCardSplitBtn').addEventListener('click', async ()=>{
-  const cardId = document.getElementById('cardEditModal').dataset.cardId;
+document.getElementById('cardActionSplit').addEventListener('click', async ()=>{
+  const card = actionsCard;
   const board = await fetchBoard();
-  const card = board.columns.flatMap(c => c.cards || []).find(c => c.id === cardId);
-  if(!card) return alert('Could not find card');
-  closeCardEditModal();
-  PerkanCard.openSplit(card, {columnId: columnOfCard(board, cardId), projects: board.projects || [], onDone: () => render()});
-});
-
-// Card modal (new task)
-const cardModal = document.createElement('div');
-cardModal.id = 'cardModal';
-cardModal.className = 'modal hidden';
-cardModal.innerHTML = `
-  <div class="modal-backdrop"></div>
-  <div class="modal-content">
-    <h2>New Task</h2>
-    <div class="card-form">
-      <label>Status: <select id="cardColumnSelect" class="modal-input"></select></label>
-      <label id="cardStartedAgoLabel" class="hidden" title="Back-dates the start so time already worked counts">Started minutes ago: <input id="cardStartedAgo" type="number" min="0" step="1" class="modal-input" placeholder="0 = now" /></label>
-      <label>Project:</label>
-      <div class="project-picker" data-project-input="cardProjectInput">
-        <input id="cardProjectInput" class="modal-input project-input" placeholder="Select or type a project" autocomplete="off" />
-        <button type="button" class="project-picker-toggle" data-project-toggle="cardProjectInput" aria-label="Show saved projects">▼</button>
-        <div class="project-picker-dropdown hidden" data-project-menu="cardProjectInput"></div>
-      </div>
-      <label>Assignee:</label>
-      <input id="cardAssigneeInput" class="modal-input" placeholder="Assignee (optional)" />
-      <input id="cardTitle" placeholder="Card title" />
-      <textarea id="cardDesc" placeholder="Description (optional)"></textarea>
-      <div class="modal-actions"><button id="cardAddBtn">Add</button> <button id="cardCancelBtn">Cancel</button></div>
-    </div>
-  </div>
-`;
-document.body.appendChild(cardModal);
-registerProjectPicker('cardProjectInput');
-
-// "Started minutes ago" only makes sense for a card created in a column that counts as work.
-function syncStartedAgo(){
-  const col = ((latestBoard && latestBoard.columns) || []).find(c => c.id === document.getElementById('cardColumnSelect').value);
-  document.getElementById('cardStartedAgoLabel').classList.toggle('hidden', !(col && col.counts_as_work));
-}
-
-async function openCardModal(columnId){
-  const modal = document.getElementById('cardModal');
-  modal.dataset.column = columnId;
-  const board = await fetchBoard();
-  const sel = document.getElementById('cardColumnSelect');
-  sel.innerHTML = '';
-  board.columns.forEach(c => {
-    const opt = document.createElement('option');
-    opt.value = c.id;
-    opt.textContent = c.title;
-    sel.appendChild(opt);
-  });
-  sel.value = columnId;
-  sel.onchange = syncStartedAgo;
-  document.getElementById('cardStartedAgo').value = '';
-  syncStartedAgo();
-  const createProjectInput = document.getElementById('cardProjectInput');
-  populateProjectInput(createProjectInput, '');
-
-  const modalContent = modal.querySelector('.modal-content');
-  const modalPurple = '#b78ef5';
-  if(modalContent){
-    modalContent.style.borderColor = modalPurple;
-    modalContent.style.borderWidth = '2px';
-    modalContent.style.backgroundColor = '#0f0f18';
-  }
-
-  modal.classList.remove('hidden');
-  document.getElementById('cardTitle').value = '';
-  document.getElementById('cardDesc').value = '';
-  document.getElementById('cardAssigneeInput').value = '';
-  document.getElementById('cardTitle').focus();
-}
-function closeCardModal(){
-  const modal = document.getElementById('cardModal');
-  const modalContent = modal.querySelector('.modal-content');
-  if(modalContent){
-    modalContent.style.borderColor = '';
-    modalContent.style.borderWidth = '';
-    modalContent.style.backgroundColor = '';
-  }
-  modal.classList.add('hidden');
-}
-
-document.getElementById('cardCancelBtn').addEventListener('click', ()=>{ closeCardModal(); });
-document.getElementById('cardAddBtn').addEventListener('click', async ()=>{
-  const modal = document.getElementById('cardModal');
-  const column = document.getElementById('cardColumnSelect').value || modal.dataset.column;
-  const title = document.getElementById('cardTitle').value.trim();
-  const description = document.getElementById('cardDesc').value.trim();
-  const assignee = document.getElementById('cardAssigneeInput').value.trim();
-  const project = document.getElementById('cardProjectInput').value;
-  if(!title) return alert('title required');
-  const body = {title, description, assignee, column, project};
-  const ago = document.getElementById('cardStartedAgo').value.trim();
-  if(ago !== '' && !document.getElementById('cardStartedAgoLabel').classList.contains('hidden')) body.started_ago_minutes = Number(ago);
-  const res = await fetch('/api/card', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(!res.ok){ alert(await failMessage(res, 'Unable to create card.')); return; }
-  closeCardModal();
-  render();
+  const fresh = board.columns.flatMap(c => c.cards || []).find(c => c.id === card.id);
+  if(!fresh) return alert('Could not find card');
+  const col = board.columns.find(c => (c.cards || []).some(x => x.id === card.id));
+  closeCardActions();
+  PerkanCard.openSplit(fresh, {columnId: col ? col.id : null, projects: board.projects || [], onDone: () => { if(document.getElementById('board')) render(); }});
 });
 
 // keyboard: ESC closes modals
 document.addEventListener('keydown', (e)=>{
   if(e.key === 'Escape'){
-    const cm = document.getElementById('cardModal');
-    if(cm && !cm.classList.contains('hidden')) cm.classList.add('hidden');
-    const cem = document.getElementById('cardEditModal');
-    if(cem && !cem.classList.contains('hidden')) cem.classList.add('hidden');
+    if(!cardActionsModal.classList.contains('hidden')) closeCardActions();
     PerkanCard.closeSplit();
   }
 });

@@ -4,6 +4,7 @@
   const root = document.getElementById('cardPage');
   if (!root) return;
   const cardId = root.dataset.cardId;
+  const isNew = root.dataset.new === 'true';     // /card/new: a blank form that creates a card instead of saving one
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -89,7 +90,7 @@
   }
 
   function render(card, columns, sprints, projects, history) {
-    document.title = card.title + ' - Personal Kanban';
+    document.title = (isNew ? 'New card' : card.title) + ' - Personal Kanban';
     root.innerHTML = '';
     // Two columns across the full width: the card on the left two thirds, its notes scrolling on the right third.
     const layout = el('div', 'card-page-layout');
@@ -98,7 +99,8 @@
     const notesAside = el('aside', 'card-page-notes');
     const historyAside = el('aside', 'card-page-history');
     right.append(notesAside, historyAside);
-    layout.append(left, right);
+    layout.append(left);
+    if (!isNew) layout.append(right);      // a card that does not exist yet has no notes or history
     root.appendChild(layout);
     panes = { columns, notesAside, historyAside };
 
@@ -107,10 +109,15 @@
     title.type = 'text';
     title.value = card.title || '';
     title.setAttribute('aria-label', 'Title');
-    const copy = el('button', '', '🔗 Copy link');
-    copy.type = 'button';
-    copy.addEventListener('click', () => PerkanCard.copyLink(copy, location.href));
-    top.append(title, copy);
+    top.appendChild(title);
+    if (isNew) {
+      title.placeholder = 'Card title';
+    } else {
+      const copy = el('button', '', '🔗 Copy link');
+      copy.type = 'button';
+      copy.addEventListener('click', () => PerkanCard.copyLink(copy, location.href));
+      top.appendChild(copy);
+    }
     left.appendChild(top);
 
     const grid = el('div', 'card-page-grid');
@@ -139,6 +146,12 @@
     side.appendChild(field('Column', colSel, 'cpColumn'));
 
     const sprintSel = el('select');
+    if (isNew) {
+      // Left alone, the server decides: a card created past the first column joins the active sprint.
+      const auto = el('option', '', 'Automatic (active sprint once past To Do)');
+      auto.value = '';
+      sprintSel.appendChild(auto);
+    }
     const backlog = el('option', '', 'Backlog (no sprint)');
     backlog.value = 'backlog';
     sprintSel.appendChild(backlog);
@@ -147,8 +160,24 @@
       o.value = s.id;
       sprintSel.appendChild(o);
     });
-    sprintSel.value = card.sprint || 'backlog';
+    sprintSel.value = isNew ? '' : (card.sprint || 'backlog');
     side.appendChild(field('Sprint', sprintSel, 'cpSprint'));
+
+    // New cards only: back-dates the start of work already under way, so it applies to a column that counts as work.
+    const agoIn = el('input');
+    agoIn.type = 'number';
+    agoIn.min = '0';
+    agoIn.step = '1';
+    agoIn.placeholder = '0 = now';
+    const agoField = field('Started minutes ago', agoIn, 'cpStartedAgo');
+    agoField.title = 'Back-dates the start so time already worked counts';
+    const syncAgo = () => {
+      const col = columns.find((c) => c.id === colSel.value);
+      agoField.style.display = isNew && col && col.counts_as_work ? '' : 'none';
+    };
+    colSel.addEventListener('change', syncAgo);
+    syncAgo();
+    side.appendChild(agoField);
 
     const project = el('input');
     project.type = 'text';
@@ -205,7 +234,7 @@
       when.append(' ', cancel);
       closeField.appendChild(when);
     }
-    side.appendChild(closeField);
+    if (!isNew) side.appendChild(closeField);     // the create call has no scheduled close: set it after creating
 
     const meetingLabel = el('label', 'card-page-meeting');
     const meeting = el('input');
@@ -240,9 +269,17 @@
     dupBtn.type = 'button';
     const delBtn = el('button', 'card-page-delete delete-btn', 'Delete');
     delBtn.type = 'button';
-    actions.append(save, msg, splitBtn, dupBtn, mergeBtn, delBtn);
+    if (isNew) {
+      save.textContent = 'Create';
+      const cancel = el('button', 'card-page-cancel', 'Cancel');
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => { window.history.length > 1 ? window.history.back() : (location.href = '/'); });
+      actions.append(save, msg, cancel);
+    } else {
+      actions.append(save, msg, splitBtn, dupBtn, mergeBtn, delBtn);
+    }
     left.appendChild(actions);
-    left.appendChild(PerkanMerge.buildMergePanel(mergeBtn, {
+    if (!isNew) left.appendChild(PerkanMerge.buildMergePanel(mergeBtn, {
       cardId, getColumn: () => card.column,
       onMerged: (target) => { location.href = '/card/' + encodeURIComponent(target); },
     }));
@@ -270,9 +307,38 @@
       if (await PerkanCard.remove(cardId)) location.href = '/';
     });
 
+    // Create: POST /api/card with the same fields the edit form saves, then open the new card's page.
+    async function create(newTitle) {
+      const v = formValues(newTitle, readLinks());
+      const body = {
+        title: newTitle, description: v.description, project: v.project, assignee: v.assignee,
+        tags: PerkanCard.parseTags(v.tags), links: v.links, column: colSel.value,
+      };
+      if (v.meeting) body.meeting = true;
+      if (v.outlier) body.outlier = true;
+      if (String(v.original).trim() !== '') body.original_estimate = Number(v.original);
+      if (String(v.final).trim() !== '') body.final_estimate = Number(v.final);
+      if (sprintSel.value !== '') body.sprint = sprintSel.value;
+      if (agoIn.value.trim() !== '' && agoField.style.display !== 'none') body.started_ago_minutes = Number(agoIn.value);
+      save.disabled = true;
+      msg.className = 'card-page-msg';
+      msg.textContent = 'Creating…';
+      try {
+        const res = await send('POST', '/api/card', body);
+        if (!res.ok) throw new Error(await PerkanCard.errorText(res));
+        const created = await res.json();
+        location.href = '/card/' + encodeURIComponent(created.id);
+      } catch (err) {
+        msg.className = 'card-page-msg error';
+        msg.textContent = 'Could not create: ' + err.message;
+        save.disabled = false;
+      }
+    }
+
     save.addEventListener('click', async () => {
       const newTitle = title.value.trim();
       if (!newTitle) { msg.textContent = 'A title is required.'; msg.className = 'card-page-msg error'; return; }
+      if (isNew) { await create(newTitle); return; }
       const body = PerkanCard.saveBody(formValues(newTitle, readLinks()));
       if (colSel.value !== card.column) body.column = colSel.value;
       if (sprintSel.value !== (card.sprint || 'backlog')) body.sprint = sprintSel.value;
@@ -297,8 +363,11 @@
       }
     });
 
-    buildNotesAside(notesAside);
-    fillSide(history);
+    if (!isNew) {
+      buildNotesAside(notesAside);
+      fillSide(history);
+    }
+    if (isNew) title.focus();
   }
 
   // The notes pane is a heading, the add-note form (built once, so a draft survives a refresh) and the list.
@@ -432,6 +501,38 @@
     box.appendChild(line);
   }
 
+  // 268 -> "4 h 28 m", 0 -> "< 1 min", 1500 -> "1 d 1 h"
+  function fmtDuration(min) {
+    if (min < 1) return '< 1 min';
+    const d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60), m = min % 60;
+    if (d) return h ? d + ' d ' + h + ' h' : d + ' d';
+    if (h) return m ? h + ' h ' + m + ' m' : h + ' h';
+    return m + ' m';
+  }
+
+  // "Time in each column": wall-clock time per column from the card's history (not active effort).
+  function renderTimes(box, t) {
+    if (!t) return;
+    const wrap = el('div', 'card-page-times');
+    wrap.id = 'cpTimes';
+    if (!t.known) {
+      wrap.appendChild(el('small', 'card-page-hint', 'Time in each column is unknown: no recorded column history.'));
+      box.appendChild(wrap);
+      return;
+    }
+    wrap.appendChild(el('h3', '', 'Time in each column (wall-clock, up to now)'));
+    const ul = el('ul');
+    t.columns.forEach((c) => {
+      const li = el('li');
+      li.append(el('span', '', c.title + (c.counts_as_work ? ' (work)' : '')),
+        document.createTextNode(' ' + fmtDuration(c.minutes) + (c.stays > 1 ? ' (' + c.stays + ' stays)' : '')));
+      ul.appendChild(li);
+    });
+    wrap.appendChild(ul);
+    if (t.columns.some((c) => c.counts_as_work)) wrap.appendChild(el('div', '', 'Time spent on work: ' + fmtDuration(t.work_minutes)));
+    box.appendChild(wrap);
+  }
+
   function renderHistory(container, columns, h) {
     const names = {};
     columns.forEach((c) => { names[c.id] = c.title; });
@@ -447,6 +548,7 @@
       if (h.column_since) dates.appendChild(el('span', '', 'In ' + nm(h.column) + ' since ' + day(h.column_since)));
       box.appendChild(dates);
       renderEstimates(box, h.estimates);
+      renderTimes(box, h.time_in_columns);
       const ul = el('ul');
       // Moves of cards merged into this one are listed in time order with this card's own, marked with their origin.
       const rows = (h.history || []).map((e) => ({ at: e.at, own: e }))
@@ -474,7 +576,21 @@
     }
   }
 
+  // /card/new?column=<id>&project=<name>: a blank card, in the column and project the board's + asked for.
+  async function loadNew() {
+    const q = new URLSearchParams(location.search);
+    const [cols, sprints, projects] = await Promise.all([
+      getJson('/api/columns').then((d) => d.columns).catch(() => []),
+      getJson('/api/sprints?include_closed=true').then((d) => d.sprints).catch(() => []),
+      getJson('/api/projects').then((d) => d.projects).catch(() => []),
+    ]);
+    const wanted = q.get('column');
+    const column = cols.some((c) => c.id === wanted) ? wanted : (cols[0] && cols[0].id);
+    render({ column, project: q.get('project') || '' }, cols, sprints, projects, null);
+  }
+
   async function load() {
+    if (isNew) { await loadNew(); return; }
     let card;
     try {
       card = await getJson('/api/card/' + encodeURIComponent(cardId));

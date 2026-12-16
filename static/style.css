@@ -45,6 +45,20 @@ header{display:flex;flex-direction:column;gap:10px;padding:14px 20px;background:
 .card:hover .card-backdate{opacity:1}
 .card .card-open{color:inherit;text-decoration:none;font-size:16px;padding:2px 4px;opacity:0;transition:opacity 0.2s ease}
 .card:hover .card-open{opacity:1}
+.card .card-actions{border:0;background:transparent;cursor:pointer;font-size:16px;padding:2px 4px;opacity:0;transition:opacity 0.2s ease;color:inherit}
+.card:hover .card-actions{opacity:1}
+/* Card actions dialog: a small centred panel, the card's title above a list of full-width actions */
+#cardActionsModal .modal-content{width:340px;min-width:0;max-width:92%;border-color:#b78ef5;padding:20px}
+#cardActionsModal h2{margin:0 0 4px;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#b78ef5}
+.card-actions-title{margin:0 0 14px;font-size:16px;line-height:1.35;color:#e6e8ee;word-break:break-word;max-height:4.1em;overflow:hidden}
+#cardActionsModal .card-actions-list{flex-direction:column;align-items:stretch;gap:8px;margin-top:0}
+#cardActionsModal .card-actions-list>*{width:100%;box-sizing:border-box;justify-content:flex-start;text-align:left;padding:9px 12px;border-radius:6px;font-size:14px;font-family:inherit;cursor:pointer}
+#cardActionsModal .card-actions-list button{background:#1b1b2a;color:#e6e8ee;border:1px solid #3a3a52}
+#cardActionsModal .card-actions-list button:hover{background:#26263a}
+#cardActionsModal .card-actions-list .delete-btn{background:transparent;color:#ff6b6b;border-color:#6b2a2a}
+#cardActionsModal .card-actions-list .delete-btn:hover{background:#d62728;color:#fff;border-color:#d62728}
+#cardActionsModal #cardActionClose{margin-top:6px;justify-content:center;text-align:center;background:transparent;border-color:transparent;color:#9aa0b4}
+
 .card .card-toggle{border:0;background:transparent;color:inherit;cursor:pointer;padding:2px 4px;opacity:0;transition:opacity 0.2s ease;display:inline-flex;align-items:center}
 .card:hover .card-toggle,.card.card-flipped .card-toggle{opacity:1}
 .card-link-popup{position:absolute;z-index:40;min-width:220px;background:#0f0f18;color:#f4f6f8;border:1px solid rgba(255,255,255,0.18);border-radius:8px;padding:10px;box-shadow:0 12px 28px rgba(0,0,0,0.5);font-size:13px;line-height:1.4}
