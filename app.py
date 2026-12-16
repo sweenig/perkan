@@ -451,6 +451,35 @@ def _clean_tags(raw):
     return cleaned[:MAX_TAGS]
 
 
+def _apply_description_edits(description, raw_edits):
+    """Apply find-and-replace edits, in order, to `description`. Returns (new_text, replacements, error) where
+    error is (message, status) or None. `raw_edits` is a list of {find, replace, replaceAll?}, or a JSON string of
+    one (some clients send arrays as text). Each find must match exactly once unless replaceAll is true; any miss
+    refuses the whole list, and the caller saves nothing."""
+    if isinstance(raw_edits, str):
+        try:
+            raw_edits = json.loads(raw_edits)
+        except ValueError:
+            return None, 0, ('description_edits must be a list of {find, replace, replaceAll?} objects', 400)
+    if not isinstance(raw_edits, list) or not raw_edits:
+        return None, 0, ('description_edits must be a non-empty list of {find, replace, replaceAll?} objects', 400)
+    text = description
+    total = 0
+    for i, edit in enumerate(raw_edits, 1):
+        if not isinstance(edit, dict) or not isinstance(edit.get('find'), str) or not edit['find'] \
+                or not isinstance(edit.get('replace', ''), str):
+            return None, 0, (f'description_edits[{i}] needs a non-empty string "find" and a string "replace"', 400)
+        count = text.count(edit['find'])
+        if count == 0:
+            return None, 0, (f'description_edits[{i}]: "find" matched 0 times; nothing was changed', 409)
+        if count > 1 and not _truthy(edit.get('replaceAll')):
+            return None, 0, (f'description_edits[{i}]: "find" matched {count} times; make it unique or set '
+                             'replaceAll; nothing was changed', 409)
+        text = text.replace(edit['find'], edit.get('replace', ''))
+        total += count
+    return text, total, None
+
+
 def _clean_links(raw_links):
     """Return a list of {'text','url'} objects with minimal validation."""
     cleaned = []
@@ -728,15 +757,25 @@ def update_card(card_id):
     order = data.get('order')
     title = data.get('title')
     description = data.get('description')
+    edits = data.get('description_edits')
     color = data.get('color')
     links = data.get('links')
     project_payload = data.get('project') if 'project' in data else None
     assignee_payload = data.get('assignee') if 'assignee' in data else None
 
+    if edits is not None and description is not None:
+        return jsonify({'error': 'send either description or description_edits, not both: they edit the same text'}), 400
+
     with db.write() as conn:
         card_obj, original_column_id = db.get_card(conn, card_id)
         if card_obj is None:
             return jsonify({'error': 'card not found'}), 404
+        replacements = None
+        if edits is not None:
+            new_text, replacements, err = _apply_description_edits(card_obj.get('description') or '', edits)
+            if err:
+                return jsonify({'error': err[0]}), err[1]
+            description = new_text
         sprint_change = 'sprint' in data
         sprint_id = _sprint_target(conn, data.get('sprint')) if sprint_change else None
         if target_col:
@@ -844,6 +883,9 @@ def update_card(card_id):
             db.set_card_sprint(conn, card_id, sprint_id, _source())
         db.close_due(conn)
         card_obj, _col = db.get_card(conn, card_id)
+        if replacements is not None:       # the caller has the text it edited; report the count instead
+            card_obj.pop('description', None)
+            card_obj['description_replacements'] = replacements
         return jsonify(card_obj)
 
 
