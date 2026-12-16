@@ -458,6 +458,22 @@ def set_tags(conn, card_id, tags):
                      [(card_id, i, t) for i, t in enumerate(tags)])
 
 
+def add_card_link(conn, card_id, url, text):
+    """Add one link at the end, or update the text of the link with the same url. Only that link changes."""
+    row = conn.execute('SELECT idx FROM card_links WHERE card_id = ? AND url = ?', (card_id, url)).fetchone()
+    if row:
+        conn.execute('UPDATE card_links SET text = ? WHERE card_id = ? AND url = ?', (text, card_id, url))
+        return False
+    nxt = conn.execute('SELECT COALESCE(MAX(idx), -1) + 1 FROM card_links WHERE card_id = ?', (card_id,)).fetchone()[0]
+    conn.execute('INSERT INTO card_links (card_id, idx, text, url) VALUES (?,?,?,?)', (card_id, nxt, text, url))
+    return True
+
+
+def remove_card_link(conn, card_id, url):
+    """Remove the link with this url. Returns False when the card has no such link."""
+    return conn.execute('DELETE FROM card_links WHERE card_id = ? AND url = ?', (card_id, url)).rowcount > 0
+
+
 def set_links(conn, card_id, links):
     conn.execute('DELETE FROM card_links WHERE card_id = ?', (card_id,))
     conn.executemany('INSERT INTO card_links (card_id, idx, text, url) VALUES (?,?,?,?)',

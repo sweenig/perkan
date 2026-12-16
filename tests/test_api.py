@@ -337,6 +337,53 @@ class McpTests(Base):
         self.call('delete_sprint', id=out['next_sprint']['id'])
 
 
+class CardLinkTests(Base):
+    def call(self, name, **arguments):
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                       'params': {'name': name, 'arguments': arguments}})
+        result = r.get_json()['result']
+        self.assertFalse(result['isError'], result)
+        return result.get('structuredContent')
+
+    def links(self, card_id):
+        return self.get(f'/api/cards?query={card_id}')['cards'][0]['links']
+
+    def test_add_and_remove_one_link(self):
+        a = self.c.post('/api/card/t1/links', json={'url': 'https://a.example', 'text': 'A'})
+        self.assertEqual(a.status_code, 201, a.data)
+        b = self.c.post('/api/card/t1/links', json={'url': 'https://b.example'})
+        self.assertEqual(b.get_json()['links'], [{'text': 'A', 'url': 'https://a.example'},
+                                                 {'text': 'https://b.example', 'url': 'https://b.example'}])
+        r = self.c.delete('/api/card/t1/links', json={'url': 'https://a.example'})
+        self.assertEqual(r.get_json(), {'id': 't1', 'links': [{'text': 'https://b.example', 'url': 'https://b.example'}]})
+        self.assertEqual(self.links('t1'), r.get_json()['links'])
+
+    def test_same_url_updates_text_not_duplicate(self):
+        self.c.post('/api/card/t1/links', json={'url': 'https://a.example', 'text': 'old'})
+        self.c.post('/api/card/t1/links', json={'url': 'https://b.example', 'text': 'B'})
+        r = self.c.post('/api/card/t1/links', json={'url': 'https://a.example', 'text': 'new'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()['links'], [{'text': 'new', 'url': 'https://a.example'},
+                                                 {'text': 'B', 'url': 'https://b.example'}])
+
+    def test_errors(self):
+        self.assertEqual(self.c.delete('/api/card/t1/links', json={'url': 'https://nope'}).status_code, 404)
+        self.assertEqual(self.c.post('/api/card/t1/links', json={}).status_code, 400)
+        self.assertEqual(self.c.post('/api/card/zzz/links', json={'url': 'https://a'}).status_code, 404)
+
+    def test_update_card_links_still_replaces_whole_list(self):
+        self.c.post('/api/card/t1/links', json={'url': 'https://a.example'})
+        self.c.put('/api/card/t1', json={'links': [{'url': 'https://z.example', 'text': 'Z'}]})
+        self.assertEqual(self.links('t1'), [{'text': 'Z', 'url': 'https://z.example'}])
+
+    def test_mcp_tools(self):
+        out = self.call('add_card_link', id='t1', url='https://a.example', text='A')
+        self.assertEqual(out['links'], [{'text': 'A', 'url': 'https://a.example'}])
+        self.call('add_card_link', id='t1', url='https://b.example')
+        out = self.call('remove_card_link', id='t1', url='https://a.example')
+        self.assertEqual([l['url'] for l in out['links']], ['https://b.example'])
+
+
 class CardNoteTests(Base):
     def note(self, card_id, text):
         return self.c.post(f'/api/card/{card_id}/notes', json={'text': text})
