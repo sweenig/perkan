@@ -219,6 +219,26 @@ def _tool_get_card_stats(args):
     return _api('GET', _with_query('/api/stats', args, ['project', 'sprint', 'created_since', 'completed_since', 'cards', 'fields', 'compact']))
 
 
+def _tool_get_working_time(args):
+    return _api('GET', '/api/settings/calendar')
+
+
+def _tool_update_working_time(args):
+    body = {k: args[k] for k in ('week', 'hide_non_working', 'day_hours') if k in args}    # only what was sent
+    if not body:
+        return 400, {'error': 'give at least one of week, hide_non_working, day_hours'}
+    return _api('PUT', '/api/settings/calendar', body)
+
+
+def _tool_add_holidays(args):
+    body = {k: args[k] for k in ('start', 'end', 'dates', 'text', 'label') if args.get(k) not in (None, '', [])}
+    return _api('POST', '/api/settings/holidays', body)
+
+
+def _tool_remove_holiday(args):
+    return _api('DELETE', f"/api/settings/holidays/{args.get('date', '')}")
+
+
 def _tool_merge_cards(args):
     return _api('POST', '/api/merge-cards', {'source': args.get('source'), 'target': args.get('target'),
                                              'confirm': args.get('confirm')})
@@ -441,6 +461,36 @@ TOOLS = [
                        'The shortest form: about 90 characters a card, so a 300-card list fits in a tool result. Use cards=false for '
                        'the summaries alone.'}}),
      _tool_get_card_stats),
+    ('get_working_time', 'The working calendar (Settings > Working time): week (7 days, Monday first, each {day, on, start, end} '
+                         'with times as hh:mm, end up to 24:00), hide_non_working (whether the burn-up hides non-working time '
+                         'by default), day_hours (hours per workday for the header burn-up thumbnail, or null to use the '
+                         "working week's average day) and holidays [{date, label}].",
+     _obj({}), _tool_get_working_time),
+    ('update_working_time', 'Change the working calendar; only the fields you send change. week is all 7 days, Monday first, each '
+                            '{on, start, end} (hh:mm, end up to 24:00, start before end). hide_non_working hides non-working time '
+                            'in the burn-up by default. day_hours is the hours in a workday used only by the header burn-up '
+                            'thumbnail (above 0, at most 24; null or "" clears it so the working week\'s average day is used); '
+                            'the calculated day does not subtract lunch. Validation errors are returned as they are. '
+                            'Returns the whole calendar including holidays.',
+     _obj({'week': {'type': 'array', 'description': 'Exactly 7 entries, Monday first.',
+                    'items': _obj({'on': {'type': 'boolean'}, 'start': dict(_STR, description='hh:mm, default 00:00'),
+                                   'end': dict(_STR, description='hh:mm up to 24:00, default 24:00')})},
+           'hide_non_working': {'type': 'boolean'},
+           'day_hours': {'type': ['number', 'string', 'null'],
+                         'description': 'Hours per workday for the header thumbnail only; null or "" clears it.'}}),
+     _tool_update_working_time),
+    ('add_holidays', 'Add whole days off to the working calendar. Give a single day or several in dates, a range with start '
+                     'and end (both days included; end optional), or text with one "yyyy-mm-dd[..yyyy-mm-dd] [label]" per '
+                     'line (# comments allowed). label names the dates and range. All or nothing: one bad date rejects the '
+                     'request. A date that is already a holiday is updated. Returns the calendar and added (how many dates were given).',
+     _obj({'dates': {'type': 'array', 'items': _STR, 'description': 'yyyy-mm-dd days.'},
+           'start': _DATE, 'end': dict(_DATE, description='Last day of the range (needs start).'),
+           'label': dict(_STR, description="Name for these days, e.g. 'Thanksgiving'."),
+           'text': dict(_STR, description='One entry per line, see the tool description.')}),
+     _tool_add_holidays),
+    ('remove_holiday', 'Remove one holiday (a date, yyyy-mm-dd) from the working calendar; 404 when it is not a holiday. '
+                       'Returns the calendar.',
+     _obj({'date': dict(_STR, description='yyyy-mm-dd')}, ['date']), _tool_remove_holiday),
     ('merge_cards', "Merge a duplicate card (source) into another card (target) without losing its data. The target "
                     "survives with its own title, project, column, sprint and estimates; it gains the source's "
                     "description (appended under a 'Merged from: <title> (<id>)' separator), every note (with its "

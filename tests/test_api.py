@@ -1933,6 +1933,62 @@ class WorkingCalendarTests(Base):
         self.assertEqual(self.c.delete('/api/settings/holidays/2026-11-26').status_code, 404)
         self.assertEqual(len(self.get('/api/settings/calendar')['holidays']), 2)
 
+    # MCP tools for the same settings
+    def mcp(self, name, **arguments):
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                       'params': {'name': name, 'arguments': arguments}})
+        return r.get_json()['result']
+
+    def test_mcp_reads_the_working_calendar(self):
+        out = self.mcp('get_working_time')
+        self.assertFalse(out['isError'], out)
+        cal = out['structuredContent']
+        self.assertEqual(set(cal), {'week', 'hide_non_working', 'day_hours', 'holidays'})
+        self.assertEqual((len(cal['week']), cal['hide_non_working'], cal['day_hours'], cal['holidays']), (7, False, None, []))
+
+    def test_mcp_updates_only_what_it_sends(self):
+        week = [{'on': i < 5, 'start': '08:00', 'end': '16:30'} for i in range(7)]
+        cal = self.mcp('update_working_time', week=week, day_hours=8)['structuredContent']
+        self.assertEqual((cal['week'][0]['start'], cal['week'][5]['on'], cal['day_hours'], cal['hide_non_working']), ('08:00', False, 8.0, False))
+        cal = self.mcp('update_working_time', hide_non_working='true')['structuredContent']       # string booleans from clients
+        self.assertTrue(cal['hide_non_working'])
+        self.assertEqual((cal['week'][0]['end'], cal['day_hours']), ('16:30', 8.0))               # the rest is kept
+        for clear in (None, ''):
+            self.mcp('update_working_time', day_hours=7.5)
+            self.assertIsNone(self.mcp('update_working_time', day_hours=clear)['structuredContent']['day_hours'], clear)
+        self.assertEqual(self.get('/api/settings/calendar')['week'][0]['start'], '08:00')
+
+    def test_mcp_passes_validation_errors_through(self):
+        before = self.get('/api/settings/calendar')
+        for args in ({'day_hours': 0}, {'day_hours': 25}, {'day_hours': 'lots'}, {'week': []}, {}):
+            out = self.mcp('update_working_time', **args)
+            self.assertTrue(out['isError'], args)
+        self.assertIn('day_hours', json.dumps(self.mcp('update_working_time', day_hours=25)['content']))
+        self.assertEqual(self.get('/api/settings/calendar'), before)
+
+    def test_mcp_adds_and_removes_holidays(self):
+        out = self.mcp('add_holidays', dates=['2026-12-25'], label='Christmas')['structuredContent']
+        self.assertEqual(out['holidays'], [{'date': '2026-12-25', 'label': 'Christmas'}])
+        out = self.mcp('add_holidays', start='2026-11-23', end='2026-11-25', label='Break')['structuredContent']
+        self.assertEqual([h['date'] for h in out['holidays']], ['2026-11-23', '2026-11-24', '2026-11-25', '2026-12-25'])
+        self.assertEqual(out['added'], 3)
+        out = self.mcp('add_holidays', text='2027-01-01 New Year')['structuredContent']
+        self.assertEqual(out['holidays'][-1], {'date': '2027-01-01', 'label': 'New Year'})
+        self.assertTrue(self.mcp('add_holidays', dates=['2026-13-40'])['isError'])
+        self.assertTrue(self.mcp('add_holidays')['isError'])
+        left = self.mcp('remove_holiday', date='2026-12-25')['structuredContent']['holidays']
+        self.assertNotIn('2026-12-25', [h['date'] for h in left])
+        self.assertTrue(self.mcp('remove_holiday', date='2026-12-25')['isError'])                # already gone: 404
+
+    def test_mcp_working_time_tools_say_what_day_hours_does(self):
+        import mcp_server
+        tools = {t[0]: t for t in mcp_server.TOOLS}
+        text = tools['update_working_time'][1]
+        self.assertIn('thumbnail', text)
+        self.assertIn('lunch', text)
+        for name in ('get_working_time', 'add_holidays', 'remove_holiday'):
+            self.assertIn(name, tools)
+
     def test_holiday_ranges_include_both_ends_and_share_the_label(self):
         r = self.c.post('/api/settings/holidays', json={'start': '2026-11-23', 'end': '2026-11-27', 'label': 'Thanksgiving week'})
         self.assertEqual((r.status_code, r.get_json()['added']), (201, 5))
