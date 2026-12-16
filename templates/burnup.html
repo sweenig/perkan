@@ -48,6 +48,18 @@
         </div>
         <div id="buDayTable" hidden></div>
       </section>
+      <section class="bu-card" id="buSprintsCard" hidden>
+        <div class="bu-head bu-head-left">
+          <h2>Sprint velocity: tracked hours per sprint</h2>
+          <button type="button" id="buHideZero" class="bu-btn" aria-pressed="true">Show sprints with no time</button>
+        </div>
+        <div id="buBarsWrap" class="bu-chart-wrap">
+          <svg id="buBars" class="bu-chart" viewBox="0 0 900 300" role="img" tabindex="0" aria-label="Sprint velocity: tracked hours in each sprint, one stacked bar per sprint, split by project. Use the left and right arrow keys to read values." preserveAspectRatio="xMidYMid meet"></svg>
+          <div id="buBarsTip" class="bu-tip" hidden></div>
+        </div>
+        <div id="buBarsLegend" class="bu-legend"></div>
+        <p id="buBarsDesc" class="bu-desc"></p>
+      </section>
     </main>
     <aside class="bu-summary" aria-label="Time per card">
       <section class="bu-card" id="buCardsSection" hidden>

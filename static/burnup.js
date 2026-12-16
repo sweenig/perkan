@@ -343,6 +343,160 @@ function renderCards(data) {
   }
 }
 
+// Sprint velocity bar chart: tracked hours per sprint (GET /api/sprints/hours). Each bar is the sprint's total_minutes,
+// the final point of that sprint's cumulative chart above, so the bars add up to the all-sprints total, and is stacked
+// by project (each project's own colour). A sprint that tracked nothing is a thin grey line labelled 0 h, not a gap;
+// by default those are hidden (toggle). The running sprint is drawn lighter with a dashed outline.
+const BW = 900, BH = 300, BM = { l: 62, r: 16, t: 28 };
+const NO_COLOR = '#8a8e9b';
+const hoursLabel = (min) => `${fmtHours(min)} h`;
+let barData = null;
+let hideZero = true;
+
+function drawSprintBars(data) {
+  barData = data;
+  const all = data.sprints;
+  $('buSprintsCard').hidden = !all.length;
+  const hasZero = all.some((r) => !r.minutes);
+  $('buHideZero').hidden = !hasZero;
+  $('buHideZero').setAttribute('aria-pressed', hideZero ? 'true' : 'false');
+  $('buHideZero').textContent = hideZero ? 'Show sprints with no time' : 'Hide sprints with no time';
+  const shown = all.filter((r) => !hideZero || r.minutes);
+  const rows = shown.length ? shown : all;      // everything tracked nothing: show them rather than an empty chart
+  const chart = $('buBars');
+  chart.replaceChildren();
+  barApi = null;
+  $('buBarsLegend').replaceChildren();
+  if (!rows.length) return;
+
+  // projects in one fixed order (most hours overall first) so a project keeps its place in every bar
+  const totals = new Map(), colors = new Map();
+  rows.forEach((r) => (r.by_project || []).forEach((p) => {
+    totals.set(p.project, (totals.get(p.project) || 0) + p.minutes);
+    if (!colors.has(p.project)) colors.set(p.project, p.color || NO_COLOR);
+  }));
+  const order = [...totals.keys()].sort((x, y) => totals.get(y) - totals.get(x));
+
+  const slot0 = (BW - BM.l - BM.r) / rows.length;
+  const tilt = slot0 < 90;                       // too narrow for a label under each bar: slant them
+  const bottom = tilt ? 92 : 54;
+  const iw = BW - BM.l - BM.r, ih = BH - BM.t - bottom;
+  const maxV = Math.max(...rows.map((r) => r.minutes), 0);
+  const step = niceStep(Math.max(maxV, 60));
+  const top = Math.max(step, Math.ceil(maxV / step) * step);
+  const y = (v) => BM.t + ih - (v / top) * ih;
+  chart.setAttribute('viewBox', `0 0 ${BW} ${BH + (tilt ? 38 : 0)}`);
+  for (let v = 0; v <= top; v += step) {
+    chart.appendChild(svg('line', { class: v === 0 ? 'bu-axis' : 'bu-grid', x1: BM.l, x2: BM.l + iw, y1: y(v), y2: y(v) }));
+    chart.appendChild(svg('text', { class: 'bu-axis-text', x: BM.l - 8, y: y(v) + 4, 'text-anchor': 'end' }, (v / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })));
+  }
+  chart.appendChild(svg('text', { class: 'bu-axis-title', transform: `translate(14 ${BM.t + ih / 2}) rotate(-90)`, 'text-anchor': 'middle' }, 'Hours tracked'));
+  const slot = iw / rows.length, bw = Math.min(64, slot * 0.6);
+  const tip = $('buBarsTip');
+  const hitRects = [];
+  const showTip = (i) => {
+    const r = rows[i];
+    hitRects.forEach((h, j) => h.classList.toggle('bu-bar-on', j === i));
+    tip.replaceChildren();
+    tip.appendChild(el('div', 'bu-tip-day', r.name + (r.state === 'active' ? ' (in progress)' : '')));
+    const row = el('div', 'bu-tip-row');
+    row.append(el('span', 'bu-tip-value', hoursLabel(r.minutes)), el('span', 'bu-tip-day', `(${r.minutes.toLocaleString()} min)`));
+    tip.appendChild(row);
+    tip.appendChild(el('div', 'bu-tip-day', `${r.done_cards} of ${r.cards} cards completed`));
+    (r.by_project || []).forEach((p) => {
+      const pr = el('div', 'bu-tip-row');
+      const sw = el('span', 'bu-tip-swatch');
+      sw.style.background = p.color || NO_COLOR;
+      pr.append(sw, el('span', '', `${p.project || '(none)'}: ${hoursLabel(p.minutes)}`));
+      tip.appendChild(pr);
+    });
+    if (!r.minutes) tip.appendChild(el('div', 'bu-tip-day', 'No time tracked in this sprint'));
+    tip.hidden = false;
+    const box = chart.getBoundingClientRect(), wrapBox = $('buBarsWrap').getBoundingClientRect();
+    const scale = box.width / BW;
+    const cx = BM.l + slot * (i + 0.5);
+    let left = box.left - wrapBox.left + cx * scale + 14;
+    if (left + tip.offsetWidth > wrapBox.width) left -= tip.offsetWidth + 28;
+    tip.style.left = `${Math.max(0, left)}px`;
+    tip.style.top = `${Math.max(0, box.top - wrapBox.top + y(r.minutes) * scale - 14)}px`;
+    barCursor = i;
+  };
+  const hideTip = () => { tip.hidden = true; hitRects.forEach((h) => h.classList.remove('bu-bar-on')); };
+  rows.forEach((r, i) => {
+    const cx = BM.l + slot * (i + 0.5);
+    const active = r.state === 'active';
+    const base = BM.t + ih;
+    if (!r.minutes) {
+      chart.appendChild(svg('rect', { class: 'bu-bar bu-bar-zero', x: cx - bw / 2, y: base - 2, width: bw, height: 2 }));
+    } else {
+      let acc = 0;
+      const byProject = new Map((r.by_project || []).map((p) => [p.project, p.minutes]));
+      order.filter((name) => byProject.get(name)).forEach((name) => {
+        const m = byProject.get(name);
+        const seg = svg('rect', { class: 'bu-bar' + (active ? ' bu-bar-active' : ''), x: cx - bw / 2, y: y(acc + m), width: bw, height: y(acc) - y(acc + m), fill: colors.get(name) });
+        seg.appendChild(svg('title', {}, `${name || '(none)'}: ${hoursLabel(m)}`));
+        chart.appendChild(seg);
+        acc += m;
+      });
+      if (active) chart.appendChild(svg('rect', { class: 'bu-bar-outline', x: cx - bw / 2, y: y(r.minutes), width: bw, height: base - y(r.minutes), rx: 2 }));
+    }
+    chart.appendChild(svg('text', { class: 'bu-bar-value', x: cx, y: (r.minutes ? y(r.minutes) : base - 2) - 6 }, hoursLabel(r.minutes)));
+    const date = fmtDate(r.start_date, { month: 'numeric', day: 'numeric' });
+    if (tilt) {
+      const t = svg('text', { class: 'bu-bar-tick', x: cx, y: base + 14, 'text-anchor': 'end', transform: `rotate(-40 ${cx} ${base + 14})` },
+        `${r.name} (${date})${active ? ' in progress' : ''}`);
+      chart.appendChild(t);
+    } else {
+      const t = svg('text', { class: 'bu-bar-tick', x: cx, y: base + 16, 'text-anchor': 'middle' });
+      t.appendChild(svg('tspan', { x: cx }, r.name.length > 12 ? r.name.slice(0, 11) + '…' : r.name));
+      t.appendChild(svg('tspan', { x: cx, dy: 13 }, date));
+      if (active) t.appendChild(svg('tspan', { x: cx, dy: 13 }, 'in progress'));
+      chart.appendChild(t);
+    }
+    const hit = svg('rect', { class: 'bu-bar-hit', x: cx - slot / 2, y: BM.t, width: slot, height: ih + 6 });
+    hit.addEventListener('pointerenter', () => showTip(i));
+    hit.addEventListener('pointerleave', () => { if (document.activeElement !== chart) hideTip(); });
+    hitRects.push(hit);
+    chart.appendChild(hit);
+  });
+  barApi = { rows, showTip, hideTip };
+  barCursor = rows.length - 1;
+  const legend = $('buBarsLegend');
+  order.forEach((name) => {
+    const item = el('span', 'bu-legend-item');
+    const sw = el('span', 'bu-swatch');
+    sw.style.background = colors.get(name);
+    item.append(sw, name || '(none)');
+    legend.appendChild(item);
+  });
+  if (rows.some((r) => r.state === 'active')) {
+    const item = el('span', 'bu-legend-item');
+    item.append(el('span', 'bu-swatch bu-swatch-bar-active'), 'Sprint in progress');
+    legend.appendChild(item);
+  }
+  $('buBarsDesc').textContent = `Sprint velocity: hours the sprint's cards spent in working columns while they were in that sprint, split by project. It is the same measure as the cumulative chart, so the bars add up to ${hoursLabel(data.total_minutes)} across all sprints. ` +
+    'The dashed bar is the sprint in progress.' + (hasZero ? (hideZero ? ' Sprints with no time tracked are hidden.' : ' A sprint with no time tracked shows 0 h.') : '');
+}
+
+$('buHideZero').addEventListener('click', () => { hideZero = !hideZero; if (barData) drawSprintBars(barData); });
+
+let barCursor = 0;
+let barApi = null;          // the drawn chart's rows and tooltip functions, for the keyboard handlers below
+const barChart = $('buBars');
+barChart.addEventListener('focus', () => { if (barApi) barApi.showTip(Math.min(barCursor, barApi.rows.length - 1)); });
+barChart.addEventListener('blur', () => { if (barApi) barApi.hideTip(); });
+barChart.addEventListener('keydown', (e) => {
+  if (!barApi) return;
+  const last = barApi.rows.length - 1;
+  const keys = { ArrowLeft: Math.max(0, barCursor - 1), ArrowRight: Math.min(last, barCursor + 1), Home: 0, End: last };
+  if (!(e.key in keys)) return;
+  e.preventDefault();
+  barApi.showTip(keys[e.key]);
+});
+async function loadSprintBars() {
+  try { drawSprintBars(await api('/api/sprints/hours')); } catch (e) { $('buSprintsCard').hidden = true; }
+}
+
 $('buHideBtn').addEventListener('click', () => {
   const p = params();
   p.set('hide', current && current.hide_non_working ? '0' : '1');
@@ -363,4 +517,5 @@ window.addEventListener('popstate', show);
   try { sprints = (await api('/api/sprints?include_closed=true')).sprints; } catch (e) { sprints = []; }
   buildSelect();
   show();
+  loadSprintBars();
 })();

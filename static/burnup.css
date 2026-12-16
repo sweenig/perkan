@@ -91,3 +91,16 @@
 .bu-swatch-planned{background:rgba(183,142,245,.3);border-top:2px solid #b78ef5}
 .bu-swatch-added{border-top:2px dashed #f5a45d;background:repeating-linear-gradient(-45deg,rgba(245,164,93,.7) 0 2px,rgba(245,164,93,.1) 2px 5px)}
 .bu-swatch-mark{color:#f5a45d;font-size:11px}
+
+.bu-head-left{justify-content:space-between;align-items:center}
+.bu-head-left h2{margin:0}
+.bu-bar{fill-opacity:.9}
+.bu-bar-active{fill-opacity:.4}
+.bu-bar-outline{fill:none;stroke:#e6e8ee;stroke-width:2;stroke-dasharray:6 4}
+.bu-bar-zero{fill:#5a5a73;fill-opacity:1}
+.bu-bar-hit{fill:transparent}
+.bu-bar-hit:hover,.bu-bar-hit.bu-bar-on{fill:rgba(183,142,245,.12)}
+.bu-bar-value{fill:#e6e8ee;font-size:12px;font-weight:600;text-anchor:middle}
+.bu-bar-tick{fill:#a0a4ad;font-size:11px}
+.bu-swatch-bar-active{border:2px dashed #e6e8ee;box-sizing:border-box;background:rgba(183,142,245,.4)}
+.bu-tip .bu-tip-swatch{width:10px;height:10px;border-radius:2px;display:inline-block}

@@ -2850,6 +2850,35 @@ class ProjectSummaryTests(Base):
         self.assertEqual([(r['project'], r['minutes'], r['color']) for r in allsp['by_project']], [('Alpha', 540, '#112233')])   # B and Beta were in no sprint
         self.assertEqual(self.get('/api/sprints/time-by-project')['by_project'][0]['minutes'], 540)
 
+    def test_hours_by_sprint_are_each_sprints_total_and_add_up_to_the_all_sprints_total(self):
+        self.sprints_with_work()
+        with db.write() as conn:       # a started sprint that tracked nothing, and a planned one that has not started
+            conn.execute("INSERT INTO sprints (id, name, start_date, end_date, state, started_at) VALUES ('c0','Before','2026-10-19','2026-10-23','closed','2026-10-19T00:00:00Z')")
+            conn.execute("INSERT INTO sprints (id, name, end_date, state) VALUES ('p1','Planned','2026-12-31','planned')")
+        with db.read() as conn:
+            out = db.hours_by_sprint(conn, now=self.NOW)
+            per = {s: db.sprint_burnup(conn, s, now=self.NOW)['total_minutes'] for s in ('c0', 'c1', 'c2')}
+            allsp = db.time_by_project_all_sprints(conn, now=self.NOW)
+        self.assertEqual([(r['id'], r['minutes']) for r in out['sprints']], [('c0', 0), ('c1', 120), ('c2', 420)])   # oldest first; zero is listed
+        self.assertEqual(per, {'c0': 0, 'c1': 120, 'c2': 420})
+        self.assertEqual(out['total_minutes'], sum(r['minutes'] for r in allsp['by_project']))
+        by = {r['id']: r for r in out['sprints']}
+        self.assertEqual((by['c1']['name'], by['c1']['state'], by['c1']['start_date']), ('Early', 'closed', '2026-10-26'))
+        self.assertEqual((by['c1']['cards'], by['c1']['done_cards']), (1, 0))      # G is in To Do now
+        self.assertEqual((by['c0']['cards'], by['c0']['done_cards']), (0, 0))
+        api = self.get('/api/sprints/hours')
+        self.assertEqual([r['id'] for r in api['sprints']], ['c0', 'c1', 'c2'])
+        self.assertEqual(api['total_minutes'], 540)
+        self.assertEqual([(p['project'], p['minutes']) for p in by['c2']['by_project']], [('Alpha', 420)])   # the stack, per project
+        self.assertEqual(by['c0']['by_project'], [])
+        self.assertNotIn('p1', [r['id'] for r in out['sprints']])      # a planned sprint is not a bar
+
+    def test_burnup_page_has_the_sprint_hours_chart_below_the_cumulative_one(self):
+        html = self.c.get('/burnup').data
+        self.assertIn(b'id="buBars"', html)
+        self.assertLess(html.index(b'id="buChart"'), html.index(b'id="buBars"'))
+        self.assertLess(html.index(b'id="buBars"'), html.index(b'<aside class="bu-summary"'))
+
     def test_a_card_moved_between_sprints_is_not_counted_twice(self):
         self.sprints_with_work()
         with db.write() as conn:       # G moves from C1 to C2 on 10-28: its 10-27 work stays in C1, nothing is added in C2
