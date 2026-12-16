@@ -310,6 +310,51 @@ class ListCardsTests(Base):
             self.assertEqual(self.c.get('/api/cards?' + q).status_code, 400, q)
 
 
+class McpPromptTests(Base):
+    def rpc(self, method, **params):
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params})
+        return r.get_json()
+
+    def prompt_text(self, **arguments):
+        out = self.rpc('prompts/get', name='estimate_cards', arguments=arguments)
+        return out['result']['messages'][0]['content']['text']
+
+    def test_the_server_advertises_and_lists_the_estimate_prompt(self):
+        init = self.rpc('initialize', protocolVersion='2025-06-18')
+        self.assertIn('prompts', init['result']['capabilities'])
+        listed = self.rpc('prompts/list')['result']['prompts']
+        self.assertEqual([p['name'] for p in listed], ['estimate_cards'])
+        arg = listed[0]['arguments'][0]
+        self.assertEqual((arg['name'], arg['required']), ('count', False))
+
+    def test_count_defaults_to_one_and_limits_the_run(self):
+        self.assertIn('Estimate 1 backlog card ', self.prompt_text())
+        self.assertIn('exactly 1 and then stop', self.prompt_text())
+        text = self.prompt_text(count='3')                                            # prompt arguments are strings
+        self.assertIn('Estimate 3 backlog cards ', text)
+        self.assertIn('exactly 3 and then stop', text)
+        self.assertEqual(self.prompt_text(count=3), text)
+
+    def test_the_prompt_names_the_skip_rules_and_the_write_steps(self):
+        text = self.prompt_text()
+        for needle in ('not in the active sprint', 'not in a done column', 'estimate_source "human" is never overwritten',
+                       'similar_cards', 'estimate_source = "ai"', 'add_card_note', 'Leave original_estimate alone',
+                       'do not offer to do the whole backlog', 'table', 'run high on small cards', 'long-card flags are often wrong'):
+            self.assertIn(needle, text, needle)
+
+    def test_many_cards_ask_for_the_token_cost_first(self):
+        self.assertNotIn('expected cost', self.prompt_text(count=5))
+        text = self.prompt_text(count=6)
+        self.assertIn('expected cost', text)
+        self.assertIn('22,800 tokens for 6 cards', text)
+
+    def test_a_bad_count_or_prompt_name_is_an_error(self):
+        for bad in ('0', '-2', 'lots', '1.5'):
+            out = self.rpc('prompts/get', name='estimate_cards', arguments={'count': bad})
+            self.assertEqual(out['error']['code'], -32602, bad)
+        self.assertEqual(self.rpc('prompts/get', name='nope')['error']['code'], -32602)
+
+
 class McpTests(Base):
     def call(self, name, **arguments):
         r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',

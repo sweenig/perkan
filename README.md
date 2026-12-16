@@ -50,6 +50,8 @@ Every column change is recorded (`GET /api/card/<id>/history`). From that, cards
 
 The ⏱ on a card is its total time worked: `work_minutes` on every board card, the wall-clock time spent in columns marked Counts as work (the open stretch counts up to now). The server computes it so auto-refresh repaints it as it grows; cards with no recorded column history show no ⏱. Time in the current column is in the card's history (`column_since`).
 
+**Estimating with your own agent**: the MCP prompt `estimate_cards` (argument `count`, default 1) gives a connected agent the steps to estimate that many backlog cards from `similar_cards` evidence, writing `final_estimate` with source `ai` plus a note. It needs an agent of your own connected to Perkan's MCP; Perkan makes no AI calls. Above 5 cards the agent states the expected token cost (about 3.8k a card) first.
+
 `GET /api/stats` (MCP: `get_card_stats`) turns these into durations in days (backlog, work, lead, time in current column) with summaries overall and per project and sprint. Filters: `project`, `sprint`, `created_since`, `completed_since`. Every card with known history carries `work_minutes`; `fields` (comma separated, an array in MCP) trims each card to those keys plus `id` so a long list fits in a tool result (summaries are unchanged). `compact=true` returns only `{as_of, fields, rows}`, one array per card and no summaries, the shortest form (a few hundred cards fit in a tool result).
 
 A column counts as done when `is_done` is set on it. `column: "done"` in `create_card` / `update_card` means the one marked `is_current_done`.

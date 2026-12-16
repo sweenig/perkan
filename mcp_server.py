@@ -598,6 +598,57 @@ def _tool_list():
 
 
 # ---------------------------------------------------------------------------
+# Prompts: ready-made instructions for the user's own connected agent (Perkan makes no AI calls itself)
+# ---------------------------------------------------------------------------
+
+ESTIMATE_TOKENS_PER_CARD = 3800     # measured in the estimate spike
+
+
+def _estimate_cards_prompt(args):
+    raw = args.get('count')
+    if raw in (None, ''):
+        count = 1
+    else:
+        try:
+            count = int(str(raw).strip())
+        except ValueError:
+            raise ValueError('count must be a whole number of cards, 1 or more')
+        if count < 1:
+            raise ValueError('count must be a whole number of cards, 1 or more')
+    many = ''
+    if count > 5:
+        many = (f"\nBefore you start, tell the user the expected cost: about {ESTIMATE_TOKENS_PER_CARD:,} tokens per card, "
+                f"so about {count * ESTIMATE_TOKENS_PER_CARD:,} tokens for {count} cards. Then continue.\n")
+    return f"""Estimate {count} backlog card{'s' if count != 1 else ''} in Perkan from similar finished cards. Estimate exactly {count} and then stop; do not go on to more, and do not offer to do the whole backlog.
+{many}
+Which cards (eligible): not in the active sprint, not in a done column, and without a final estimate set by a human (estimate_source "human" is never overwritten). Use list_cards with sprint "backlog" (it is in board order) and skip done cards. Take cards that have no final estimate first, in board order; only when there are fewer than {count} of those, continue with cards whose final estimate came from "ai" or "laya", so repeated runs do not keep redoing the same card. If fewer than {count} cards are eligible, estimate what there is and say so.
+
+For each card:
+1. Read the card (title, description, project, any Done-when list).
+2. Call similar_cards with its id. The neighbours are finished cards with the minutes actually worked; read them as evidence, not as an answer.
+3. Decide a whole number of minutes and set it with update_card: final_estimate = that number, estimate_source = "ai". Leave original_estimate alone: it stays the user's own first guess.
+4. Add a note with add_card_note, in the form "Estimate 45 min (was none): <one-line reason>", or "(was 30 min, ai)" when you replace an earlier estimate. The reason names the neighbour or neighbours it rests on.
+
+Known weaknesses, which you must repeat in your summary: these estimates run high on small cards, and the long-card flags are often wrong. Treat the result as a prompt to look at the card, not a plan. similar_cards is plain text matching and was about as accurate as always guessing "15 minutes or less" in a test, so weigh the neighbours; do not copy them.
+
+Finish with a table: card, old estimate, new estimate, and the total of the new minutes, followed by the weaknesses above in one or two sentences."""
+
+
+PROMPTS = [
+    ('estimate_cards', 'Guide your agent through estimating a few backlog cards from similar finished ones. count (default 1) is how many '
+                       'cards; it stops after that many. About 3.8k tokens a card. Perkan itself makes no AI calls: your agent writes the estimates.',
+     [{'name': 'count', 'description': 'How many backlog cards to estimate (whole number, default 1). Above 5 the agent states the expected token cost first.',
+       'required': False}],
+     _estimate_cards_prompt),
+]
+_PROMPT_MAP = {p[0]: p for p in PROMPTS}
+
+
+def _prompt_list():
+    return [{'name': n, 'description': d, 'arguments': a} for n, d, a, _f in PROMPTS]
+
+
+# ---------------------------------------------------------------------------
 # JSON-RPC handling
 # ---------------------------------------------------------------------------
 
@@ -624,13 +675,28 @@ def _handle(msg):
         version = requested if requested in SUPPORTED_VERSIONS else SUPPORTED_VERSIONS[0]
         return {'jsonrpc': '2.0', 'id': req_id, 'result': {
             'protocolVersion': version,
-            'capabilities': {'tools': {'listChanged': False}},
+            'capabilities': {'tools': {'listChanged': False}, 'prompts': {'listChanged': False}},
             'serverInfo': SERVER_INFO,
         }}
     if method == 'ping':
         return {'jsonrpc': '2.0', 'id': req_id, 'result': {}}
     if method == 'tools/list':
         return {'jsonrpc': '2.0', 'id': req_id, 'result': {'tools': _tool_list()}}
+    if method == 'prompts/list':
+        return {'jsonrpc': '2.0', 'id': req_id, 'result': {'prompts': _prompt_list()}}
+    if method == 'prompts/get':
+        prompt = _PROMPT_MAP.get(params.get('name'))
+        if prompt is None:
+            return _rpc_error(req_id, -32602, f"Unknown prompt: {params.get('name')}")
+        args = params.get('arguments') or {}
+        if not isinstance(args, dict):
+            return _rpc_error(req_id, -32602, 'arguments must be an object')
+        try:
+            text = prompt[3](args)
+        except ValueError as exc:
+            return _rpc_error(req_id, -32602, str(exc))
+        return {'jsonrpc': '2.0', 'id': req_id, 'result': {
+            'description': prompt[1], 'messages': [{'role': 'user', 'content': {'type': 'text', 'text': text}}]}}
     if method == 'tools/call':
         fn = _TOOL_MAP.get(params.get('name'))
         if fn is None:
