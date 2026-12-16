@@ -27,8 +27,8 @@ function fmtDateTime(iso){
   return new Date(iso).toLocaleString('sv-SE').slice(0, 16);
 }
 let latestBoard = null;
-// The project filter lives in the address bar as ?project=<name> on the board, list and sprints pages (this file
-// loads on all three), so a reload keeps it and a copied URL opens already filtered.
+// The project filter lives in the address bar as ?project=<name> on the board and sprints pages (this file
+// loads on both), so a reload keeps it and a copied URL opens already filtered.
 function readProjectParam(){
   return new URLSearchParams(location.search).get('project') || null;
 }
@@ -345,7 +345,7 @@ projectPreview.addEventListener('click', (e) => {
   }
 });
 
-// Tag chips for a card: shared by the board, the list and the sprints page (they all load app.js).
+// Tag chips for a card: shared by the board and the sprints page (they all load app.js).
 function tagChipsHtml(tags) {
   if (!Array.isArray(tags) || !tags.length) return '';
   return '<div class="card-tags">' + tags.map(t => `<span class="tag-chip" title="Tag: ${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('') + '</div>';
@@ -577,7 +577,7 @@ function renderProjectFilters(board, projectMap){
 }
 
 async function render(options = {}){
-  if(!document.getElementById('board')) return;   // the sprints and list pages reuse this file's dialogs, not the board
+  if(!document.getElementById('board')) return;   // the sprints page reuses this file's dialogs, not the board
   const useLatest = !!options.useLatest;
   const board = useLatest && latestBoard ? latestBoard : await fetchBoard();
   const boardEl = document.getElementById('board');
@@ -879,7 +879,7 @@ let autoRepaintInFlight = false;
 
 function autoRepaintBusy(){
   if(document.visibilityState !== 'visible') return true;
-  if(draggedCardId || (typeof listDraggedCardId !== 'undefined' && listDraggedCardId)) return true;
+  if(draggedCardId) return true;
   if(document.querySelector('.modal:not(.hidden), .split-modal:not(.hidden), .project-picker-dropdown:not(.hidden)')) return true;
   const ae = document.activeElement;
   if(ae && ['INPUT','TEXTAREA','SELECT'].includes(ae.tagName)) return true;
@@ -887,11 +887,9 @@ function autoRepaintBusy(){
 }
 
 function captureScrollState(){
-  const state = {win: [window.scrollX, window.scrollY], cols: {}, board: null, list: null};
+  const state = {win: [window.scrollX, window.scrollY], cols: {}, board: null};
   const boardEl = document.getElementById('board');
   if(boardEl) state.board = boardEl.scrollLeft;
-  const listEl = document.getElementById('listView');
-  if(listEl) state.list = listEl.scrollTop;
   document.querySelectorAll('.column').forEach(c => {
     const l = c.querySelector('.card-list');
     if(l) state.cols[c.dataset.column] = l.scrollTop;
@@ -902,8 +900,6 @@ function captureScrollState(){
 function restoreScrollState(state){
   const boardEl = document.getElementById('board');
   if(boardEl && state.board !== null) boardEl.scrollLeft = state.board;
-  const listEl = document.getElementById('listView');
-  if(listEl && state.list !== null) listEl.scrollTop = state.list;
   document.querySelectorAll('.column').forEach(c => {
     const l = c.querySelector('.card-list');
     if(l && state.cols[c.dataset.column] !== undefined) l.scrollTop = state.cols[c.dataset.column];
@@ -913,16 +909,15 @@ function restoreScrollState(state){
 
 async function autoRepaint(){
   if(autoRepaintInFlight || autoRepaintBusy()) return;
-  const isList = !!document.getElementById('listView');
-  if(!isList && !document.getElementById('board')) return;
+  if(!document.getElementById('board')) return;
   autoRepaintInFlight = true;
   try{
-    const prev = JSON.stringify(isList ? listLatestBoard : latestBoard);
-    const next = isList ? await listFetchBoard() : await fetchBoard();
+    const prev = JSON.stringify(latestBoard);
+    const next = await fetchBoard();
     // state may have changed while the fetch was in flight
     if(autoRepaintBusy() || JSON.stringify(next) === prev) return;
     const scroll = captureScrollState();
-    if(isList) await listRender({useLatest: true}); else await render({useLatest: true});
+    await render({useLatest: true});
     restoreScrollState(scroll);
   }catch(err){
     console.warn('Auto repaint failed', err);

@@ -1,4 +1,4 @@
-from flask import Flask, jsonify, request, render_template, Response
+from flask import Flask, jsonify, request, render_template, Response, redirect
 import json
 import os
 import uuid
@@ -570,7 +570,9 @@ def index():
 
 @app.route('/list')
 def list_view():
-    return render_template('list.html')
+    # the List page was removed (the Sprints page covers it); keep old bookmarks working, with ?project= intact
+    query = request.query_string.decode()
+    return redirect('/sprints' + ('?' + query if query else ''))
 
 
 @app.route('/sprints')

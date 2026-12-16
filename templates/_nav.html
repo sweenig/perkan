@@ -1,6 +1,6 @@
 {# AI-assisted tools generated or optimized code for the Perkan page navigation flyout; human developers reviewed, tested, and validated it for security and reproducibility. #}
-{# Included at the left of every page header after `{% set view = ... %}`. The button shows the current page; the flyout lists the five pages. #}
-{% set pages = [('board', '/', '🎯', 'Board'), ('list', '/list', '📋', 'List'), ('sprints', '/sprints', '🏃', 'Sprints'), ('burnup', '/burnup', '📈', 'Burn-up'), ('projectsummary', '/projectsummary', '📊', 'Projects')] %}
+{# Included at the left of every page header after `{% set view = ... %}`. The button shows the current page; the flyout lists the four pages. #}
+{% set pages = [('board', '/', '🎯', 'Board'), ('sprints', '/sprints', '🏃', 'Sprints'), ('burnup', '/burnup', '📈', 'Burn-up'), ('projectsummary', '/projectsummary', '📊', 'Projects')] %}
 {% set current = {'settings': ('⚙️', 'Settings'), 'card': ('🗂️', 'Card')} %}
 <div class="menu nav-menu" id="navMenu">
   <button type="button" id="navBtn" class="menu-btn nav-btn" aria-haspopup="true" aria-expanded="false" aria-controls="navFlyout" title="Go to another page" aria-label="Page navigation">

@@ -32,6 +32,7 @@
 .sp-edit{border:0;background:transparent;color:#a8acb8;cursor:pointer;font-size:16px;line-height:1;padding:4px 6px;border-radius:6px}
 .sp-edit:hover,.sp-edit:focus-visible{color:#fff;background:rgba(183,142,245,.2)}
 a.sp-edit{display:inline-block;text-decoration:none}
+.sp-links{font-size:12px;color:#c4c7d0;font-weight:600;white-space:nowrap;cursor:default}
 .sp-assignee{font-size:12px;color:#a8acb8}
 .sp-dialog{background:#131320;color:#e6e8ee;border:1px solid #444;border-radius:10px;padding:20px;min-width:340px;max-width:92vw}
 .sp-dialog::backdrop{background:rgba(0,0,0,.65)}

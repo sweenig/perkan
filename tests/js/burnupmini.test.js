@@ -17,7 +17,7 @@ const open = (name, url, withSprint = true) => {
 };
 
 test('with an active sprint every page shows the line and the total worked time in days, linking to the Burn-up page', async () => {
-  for (const [name, url] of [['board', '/'], ['list', '/list'], ['sprints', '/sprints'], ['projectsummary', '/projectsummary'], ['card', '/card/c1']]) {
+  for (const [name, url] of [['board', '/'], ['sprints', '/sprints'], ['projectsummary', '/projectsummary'], ['card', '/card/c1']]) {
     const page = await open(name, url);
     const slot = page.document.getElementById('buMini');
     assert.equal(slot.hidden, false, name);

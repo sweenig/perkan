@@ -1892,7 +1892,7 @@ class BurnupTests(Base):
         self.assertEqual(page.status_code, 200)
         for needle in (b'id="buChart"', b'burnup.js', b'burnup.css', b'<select id="buTitle"', b'id="buSteps"', b'id="buLegend"', b'id="buSplit"'):
             self.assertIn(needle, page.data)
-        for url in ('/', '/list', '/sprints', '/settings', '/burnup'):
+        for url in ('/', '/sprints', '/settings', '/burnup'):
             self.assertIn(b'href="/burnup"' if url != '/burnup' else b'Burn-up', self.c.get(url).data, url)
         self.assertIn(b'/api/sprint/', self.c.get('/static/burnup.js').data)
 
@@ -2330,7 +2330,7 @@ class WorkColumnTests(Base):
 
 class PageTests(Base):
     def test_pages_render_and_settings_is_a_page_not_a_modal(self):
-        for url in ('/', '/list', '/sprints', '/settings'):
+        for url in ('/', '/sprints', '/settings'):
             r = self.c.get(url)
             self.assertEqual(r.status_code, 200, url)
             self.assertIn(b'href="/settings"', r.data if url != '/settings' else b'href="/settings"')
@@ -2369,7 +2369,6 @@ class PageTests(Base):
 
     def test_every_page_has_the_flyout_menu_with_filters_and_settings(self):
         items = {'/': (b'sprintOnlyBtn', b'showMeetingsBtn', b'showRegularBtn', b'truncateBtn'),
-                 '/list': (b'truncateBtn',),
                  '/sprints': (b'showClosedBtn', b'showDoneBtn', b'showMeetingsBtn', b'showRegularBtn'),
                  '/burnup': (), '/projectsummary': (), '/settings': ()}
         every = (b'sprintOnlyBtn', b'showClosedBtn', b'showDoneBtn', b'showMeetingsBtn', b'showRegularBtn', b'truncateBtn')
@@ -2382,16 +2381,23 @@ class PageTests(Base):
             self.assertIn(b'id="settingsBtn"', head, url)
             # the page links are not in the right-hand flyout any more
             right = head.split(b'id="menuBtn"')[1]
-            for href in (b'href="/"', b'href="/list"', b'href="/sprints"', b'href="/burnup"', b'href="/projectsummary"'):
+            for href in (b'href="/"', b'href="/sprints"', b'href="/burnup"', b'href="/projectsummary"'):
                 self.assertNotIn(href, right, url)
             for ident in every:
                 self.assertEqual(b'id="%s"' % ident in head, ident in wanted, (url, ident))
         self.assertEqual(self.c.get('/static/menu.js').status_code, 200)
 
+    def test_the_removed_list_page_redirects_to_sprints_keeping_the_query(self):
+        r = self.c.get('/list')
+        self.assertEqual((r.status_code, r.headers['Location'].split('?')[0]), (302, '/sprints'))
+        r = self.c.get('/list?project=Alpha&keep=1')
+        self.assertTrue(r.headers['Location'].endswith('/sprints?project=Alpha&keep=1'), r.headers['Location'])
+        self.assertEqual(self.c.get('/static/list.js').status_code, 404)
+
     def test_every_page_has_the_page_navigation_button_on_the_left(self):
-        labels = {'/': 'Board', '/list': 'List', '/sprints': 'Sprints', '/burnup': 'Burn-up',
+        labels = {'/': 'Board', '/sprints': 'Sprints', '/burnup': 'Burn-up',
                   '/projectsummary': 'Projects', '/settings': 'Settings', '/card/x': 'Card'}
-        hrefs = ('href="/"', 'href="/list"', 'href="/sprints"', 'href="/burnup"', 'href="/projectsummary"')
+        hrefs = ('href="/"', 'href="/sprints"', 'href="/burnup"', 'href="/projectsummary"')
         for url, label in labels.items():
             head = self.c.get(url).data.decode().split('</header>')[0]
             nav = head[head.index('id="navMenu"'):head.index('id="mainMenu"')].split('id="buMini"')[0]   # not the header thumbnail
@@ -2399,14 +2405,14 @@ class PageTests(Base):
             self.assertIn('<span class="nav-current">%s</span>' % label, nav, url)
             for href in hrefs:
                 self.assertEqual(nav.count(href), 1, (url, href))
-            self.assertEqual(nav.count('role="menuitem"'), 5, url)
+            self.assertEqual(nav.count('role="menuitem"'), 4, url)
             active = nav.count('menu-item active')
             self.assertEqual(active, 0 if label in ('Settings', 'Card') else 1, url)
             if active:
                 self.assertRegex(nav, r'menu-item active"[^>]*aria-current="page"[^>]*><span class="mi-icon">[^<]*</span><span class="mi-text">%s</span>' % label)
 
     def test_every_page_header_has_the_burnup_thumbnail_linking_to_the_burnup_page(self):
-        for url in ('/', '/list', '/sprints', '/burnup', '/projectsummary', '/settings', '/card/x'):
+        for url in ('/', '/sprints', '/burnup', '/projectsummary', '/settings', '/card/x'):
             head = self.c.get(url).data.decode().split('</header>')[0]
             self.assertRegex(head, r'<a id="buMini" class="bu-mini" href="/burnup" hidden>', url)       # hidden until there is data
             self.assertIn('/static/burnup-mini.js', head, url)
@@ -2424,7 +2430,6 @@ class PageTests(Base):
         sprints = self.c.get('/sprints').data.decode()
         for label in ('Closed sprints', 'Done cards', 'Meeting cards', 'Non-Meeting cards'):
             self.assertIn('<span class="mi-text">%s</span>' % label, sprints)
-        self.assertIn('Description', self.c.get('/list').data.decode())
         css = self.c.get('/static/style.css').data
         self.assertIn(b'.menu-switch.on .mi-track::after{transform:translateX(', css)
 
@@ -2517,11 +2522,10 @@ class CardPageTests(Base):
         self.assertIn('overflow-y:auto', css)                                          # the notes pane scrolls
         self.assertNotIn('.card-page{max-width', css)                                   # uses the full width
 
-    def test_cards_link_to_their_page_from_board_list_sprints_and_actions_dialog(self):
+    def test_cards_link_to_their_page_from_board_sprints_and_actions_dialog(self):
         self.assertIn('class="card-open edit" href="/card/', self.c.get('/static/app.js').data.decode())
         self.assertIn('id="cardActionOpen"', self.c.get('/static/app.js').data.decode())
         self.assertIn('id="cardActionCopyLink"', self.c.get('/static/app.js').data.decode())
-        self.assertIn("'/card/' + encodeURIComponent(card.id)", self.c.get('/static/list.js').data.decode())
         self.assertIn('/card/${encodeURIComponent(card.id)}', self.c.get('/static/sprints.js').data.decode())
 
     def test_about_version_comes_from_the_version_file(self):
@@ -2862,7 +2866,7 @@ class ProjectSummaryTests(Base):
         self.assertNotIn(b'id="buPie"', burnup)
         self.assertLess(burnup.index(b'id="buChart"'), burnup.index(b'id="buCardsSection"'))   # time per card sits to the right
         self.assertIn(b'<aside class="bu-summary" aria-label="Time per card">', burnup)
-        for page in ('/', '/list', '/sprints', '/burnup', '/projectsummary', '/settings'):
+        for page in ('/', '/sprints', '/burnup', '/projectsummary', '/settings'):
             self.assertIn(b'href="/projectsummary"' if page != '/projectsummary' else b'Projects', self.c.get(page).data)
         js = self.c.get('/static/projectsummary.js').get_data(as_text=True)
         self.assertIn('onClick: (_e, els) => { if (els.length) pickProject(', js)        # donut slices select the project
@@ -3026,7 +3030,7 @@ class CardTagTests(Base):
         self.assertIn('.modal:not(.hidden), .split-modal:not(.hidden)', app_js)   # the board's rule this mirrors
 
     def test_project_filter_lives_in_the_url_on_board_list_and_sprints(self):
-        # Smoke checks only, kept on purpose: the behaviour on the board, list and sprints pages (read on load, write on
+        # Smoke checks only, kept on purpose: the behaviour on the board and sprints pages (read on load, write on
         # pick, remove on un-pick, drop an unknown project) is tested in jsdom by tests/js/{board,list,sprints}.test.js.
         app_js = self.c.get('/static/app.js').data.decode()
         self.assertIn("new URLSearchParams(location.search).get('project')", app_js)   # read on load
@@ -3037,11 +3041,7 @@ class CardTagTests(Base):
         self.assertIn('let activeProjectFilter = readProjectParam();', app_js)          # board starts from the URL
         self.assertIn('writeProjectParam(activeProjectFilter);', app_js)                # board pick
         self.assertIn('activeProjectFilter = null;\n    writeProjectParam(null);', app_js)  # unknown name dropped
-        list_js = self.c.get('/static/list.js').data.decode()
-        self.assertIn('let listActiveProjectFilter = readProjectParam();', list_js)
-        self.assertIn('writeProjectParam(listActiveProjectFilter);', list_js)
-        self.assertIn('listActiveProjectFilter = null;\n    writeProjectParam(null);', list_js)
-        for page in ('/', '/list', '/sprints'):                                         # each page loads app.js first
+        for page in ('/', '/sprints'):                                         # each page loads app.js first
             html = self.c.get(page).data.decode()
             self.assertIn('/static/app.js', html, page)
 
@@ -3052,7 +3052,6 @@ class CardTagTests(Base):
         shared = self.c.get('/static/cardshared.js').data.decode()
         self.assertGreaterEqual(shared.count('parseTags('), 3)                     # saved and duplicated, from the shared module
         self.assertIn('tags: tags.value', self.c.get('/static/card.js').data.decode())
-        self.assertIn('tagChipsHtml(card.tags)', self.c.get('/static/list.js').data.decode())
         self.assertIn("'tag-chip'", self.c.get('/static/sprints.js').data.decode())
         card_js = self.c.get('/static/card.js').data.decode()
         self.assertIn("'cpTags'", card_js)
@@ -3501,7 +3500,7 @@ class MergeUiTests(Base):
         merge_js = self.c.get('/static/merge.js').data.decode()
         for needle in ("'/api/merge-cards'", 'confirm: confirmed', '&column=', 'getColumn()'):
             self.assertIn(needle, merge_js)
-        for path in ('/', '/list', '/sprints', '/card/x'):      # every page that carries the card modal or the card page
+        for path in ('/', '/sprints', '/card/x'):      # every page that carries the card modal or the card page
             html = self.c.get(path).data.decode()
             self.assertLess(html.index('/static/merge.js'), html.index('/static/app.js' if path != '/card/x' else '/static/card.js'), path)
         app_js = self.c.get('/static/app.js').data.decode()

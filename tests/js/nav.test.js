@@ -7,12 +7,12 @@ const open = (name, url) => openPage(name, url, sampleData());
 const $ = (page, sel) => page.document.querySelector(sel);
 
 // Other pages' labels are checked in tests/test_api.py.
-test('nav button: collapsed it shows the current page, the flyout lists all five with the current one highlighted', async () => {
+test('nav button: collapsed it shows the current page, the flyout lists all four with the current one highlighted', async () => {
   for (const [name, url, label] of [['sprints', '/sprints', 'Sprints']]) {
     const page = await open(name, url);
     assert.equal($(page, '#navBtn .nav-current').textContent, label);
     const items = [...page.document.querySelectorAll('#navFlyout a')];
-    assert.deepEqual(items.map((a) => a.querySelector('.mi-text').textContent), ['Board', 'List', 'Sprints', 'Burn-up', 'Projects']);
+    assert.deepEqual(items.map((a) => a.querySelector('.mi-text').textContent), ['Board', 'Sprints', 'Burn-up', 'Projects']);
     assert.deepEqual(items.filter((a) => a.classList.contains('active')).map((a) => a.querySelector('.mi-text').textContent), [label]);
     assert.equal($(page, '#navFlyout a.active').getAttribute('aria-current'), 'page');
     page.close();

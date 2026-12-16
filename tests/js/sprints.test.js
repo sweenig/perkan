@@ -152,3 +152,19 @@ test('an outlier card shows the warning badge in its sprint row; other cards do 
   assert.equal(byTitle['Beta card'].querySelector('.card-outlier'), null);
   page.close();
 });
+
+test('a card with links shows a link count in its sprint row; hovering it previews the links, and a card without links shows none', async () => {
+  const data = sampleData();
+  data.cards[0].links = [{ text: 'Ticket', url: 'https://example.test/t' }, { text: 'Doc', url: 'https://example.test/d' }];
+  const page = await open('/sprints', data);
+  const rowOf = (title) => [...page.document.querySelectorAll('.sp-card')].find((li) => li.querySelector('.sp-card-title').textContent.endsWith(title));
+  const badge = rowOf(data.cards[0].title).querySelector('.sp-links');
+  assert.equal(badge.textContent, '🔗 2');
+  assert.equal(badge.title, '2 links');
+  assert.equal(rowOf(data.cards[1].title).querySelector('.sp-links'), null);
+  badge.dispatchEvent(new page.window.MouseEvent('mouseenter'));
+  const popup = page.document.getElementById('cardLinkPreview');
+  assert.ok(!popup.classList.contains('hidden'));
+  assert.deepEqual([...popup.querySelectorAll('a')].map((a) => a.textContent), ['Ticket', 'Doc']);
+  page.close();
+});
