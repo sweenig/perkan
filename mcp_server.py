@@ -55,6 +55,18 @@ _LINKS = {
     'items': _obj({'text': _STR, 'url': _STR}, ['url']),
 }
 
+_DESCRIPTION_EDITS = {
+    'type': 'array',
+    'description': 'Find-and-replace edits applied in order to the saved description, in one write. Each find must '
+                   'match exactly once unless replaceAll is true; zero or several matches refuse the whole call with '
+                   'the match count and change nothing. Example, ticking a box: '
+                   '[{"find": "- [ ] Cause found", "replace": "- [x] Cause found"}]. Not with description.',
+    'items': {'type': 'object',
+              'properties': {'find': dict(_STR, description='Text to find (non-empty).'),
+                             'replace': dict(_STR, description='Replacement text (empty deletes the match).'),
+                             'replaceAll': {'type': 'boolean', 'description': 'Replace every match instead of requiring one.'}},
+              'required': ['find', 'replace']}}
+
 _TAGS = {
     'type': 'array',
     'description': 'Tags on the card: short, case-insensitive (stored lower-case), duplicates dropped, at most 20 '
@@ -334,8 +346,13 @@ TOOLS = [
                     "original_estimate, final_estimate and estimate_source change the card's estimates (whole minutes); the original is refused with 409 once the card has been in an active sprint, the final estimate stays editable. "
                     "When the move changes the card's column, started_ago_minutes (or at) back-dates it: say 'I actually started 18 minutes ago' and the time counts in work_minutes and the burn-up. "
                     "close_at (or close_after_minutes) schedules an automatic close into the current done column, stamped at that time; the card then shows close_at until it closes. "
-                    "'links' replaces the card's whole link list; for a single change use add_card_link or remove_card_link.",
-     _obj({'id': _STR, 'title': _STR, 'description': _STR, 'column': dict(_STR, description='Destination column id, or "done" for the current done column.'),
+                    "'links' replaces the card's whole link list; for a single change use add_card_link or remove_card_link. "
+                    "To change part of the description (tick a box, add a line) use description_edits instead of resending it: "
+                    "find-and-replace edits applied in order, each find must match exactly once unless replaceAll; any miss "
+                    "refuses the whole call and changes nothing. The result then has description_replacements (the count) "
+                    "instead of the description. Not together with description.",
+     _obj({'id': _STR, 'title': _STR, 'description': _STR, 'description_edits': _DESCRIPTION_EDITS,
+           'column': dict(_STR, description='Destination column id, or "done" for the current done column.'),
            'position': {'type': 'integer', 'description': 'Index among the destination column\'s other cards (0 = top).'},
            'project': _STR, 'assignee': _STR, 'color': _STR, 'sprint': _SPRINT_ARG, 'links': _LINKS, 'tags': _TAGS,
            'meeting': {'type': 'boolean', 'description': 'True only when the card IS a meeting on the calendar that cannot be done at any other time. Do not set it on a card that merely came out of a meeting (an action item or follow-up). Shown with a badge, filterable.'},

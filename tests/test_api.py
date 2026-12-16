@@ -337,6 +337,70 @@ class McpTests(Base):
         self.call('delete_sprint', id=out['next_sprint']['id'])
 
 
+class DescriptionEditsTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.card = self.post(title='e', description='- [ ] Cause found\n- [ ] Fixed\nShipped: no\nx x')
+
+    def edit(self, edits, **extra):
+        return self.c.put(f"/api/card/{self.card['id']}", json=dict(description_edits=edits, **extra))
+
+    def text(self):
+        return self.get('/api/cards?include_hidden=true')['cards'] and next(
+            c['description'] for c in self.get('/api/cards?include_hidden=true')['cards'] if c['id'] == self.card['id'])
+
+    def test_one_match_ticks_a_box_and_reports_the_count(self):
+        r = self.edit([{'find': '- [ ] Cause found', 'replace': '- [x] Cause found'}])
+        self.assertEqual(r.status_code, 200, r.data)
+        body = r.get_json()
+        self.assertEqual(body['description_replacements'], 1)
+        self.assertNotIn('description', body)
+        self.assertEqual(self.text(), '- [x] Cause found\n- [ ] Fixed\nShipped: no\nx x')
+
+    def test_several_matches_refused_and_nothing_changes(self):
+        r = self.edit([{'find': '- [ ]', 'replace': '- [x]'}])
+        self.assertEqual(r.status_code, 409)
+        self.assertIn('2 times', r.get_json()['error'])
+        self.assertEqual(self.text(), self.card['description'])
+
+    def test_no_match_refused_and_nothing_changes(self):
+        r = self.edit([{'find': 'nope', 'replace': 'y'}])
+        self.assertEqual(r.status_code, 409)
+        self.assertIn('0 times', r.get_json()['error'])
+        self.assertEqual(self.text(), self.card['description'])
+
+    def test_replace_all(self):
+        r = self.edit([{'find': '- [ ]', 'replace': '- [x]', 'replaceAll': True}])
+        self.assertEqual(r.get_json()['description_replacements'], 2)
+        self.assertEqual(self.text().count('- [x]'), 2)
+
+    def test_edits_apply_in_order_and_a_late_miss_changes_nothing(self):
+        r = self.edit([{'find': 'Shipped: no', 'replace': 'Shipped: v1'}, {'find': 'Shipped: v1', 'replace': 'Shipped: v2'}])
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('Shipped: v2', self.text())
+        r = self.edit([{'find': 'Shipped: v2', 'replace': 'Shipped: v3'}, {'find': 'missing', 'replace': ''}])
+        self.assertEqual(r.status_code, 409)
+        self.assertIn('Shipped: v2', self.text())
+
+    def test_with_description_is_refused_and_string_form_is_accepted(self):
+        r = self.edit([{'find': 'Fixed', 'replace': 'Done'}], description='other')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.text(), self.card['description'])
+        r = self.edit(json.dumps([{'find': 'Fixed', 'replace': 'Done'}]))
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertIn('- [ ] Done', self.text())
+
+    def test_malformed_edits_are_refused(self):
+        for bad in ('not json', [], [{'find': '', 'replace': 'x'}], [{'replace': 'x'}], 5):
+            self.assertEqual(self.edit(bad).status_code, 400, bad)
+
+    def test_other_fields_still_update_with_edits_and_mcp_tool_works(self):
+        r = self.edit([{'find': 'Fixed', 'replace': 'Done'}], title='renamed')
+        self.assertEqual(r.get_json()['title'], 'renamed')
+        out = McpTests.call(self, 'update_card', id=self.card['id'], description_edits='[{"find":"Done","replace":"Fixed"}]')
+        self.assertEqual(out['description_replacements'], 1)
+
+
 class CardLinkTests(Base):
     def call(self, name, **arguments):
         r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
