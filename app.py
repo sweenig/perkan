@@ -1311,6 +1311,13 @@ def time_by_project_all_sprints():
         return jsonify(db.time_by_project_all_sprints(conn))
 
 
+@app.route('/api/sprints/hours', methods=['GET'])
+def hours_by_sprint():
+    """Tracked minutes per started sprint, oldest first (the burn-up page's bar chart). See db.hours_by_sprint."""
+    with db.read() as conn:
+        return jsonify(db.hours_by_sprint(conn))
+
+
 @app.route('/api/project-summary', methods=['GET'])
 def project_summary():
     """Time spent on one project's cards: ?project=<name> (required), ?bucket=day (default), week or month;

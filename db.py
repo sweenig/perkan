@@ -1634,6 +1634,30 @@ def time_by_project_all_sprints(conn, now=None):
     return {'sprints': n, 'by_project': rows, 'as_of': _iso(now)}
 
 
+def hours_by_sprint(conn, now=None):
+    """Tracked minutes per sprint, for the burn-up page's bar chart: one row per sprint that has started, oldest
+    first, {id, name, state, start_date, end_date, minutes, by_project, done_cards, cards}; `by_project` is the
+    sprint's own [{project, color, minutes}] (biggest first), which stacks the bar.
+
+    `minutes` is the sprint's `total_minutes` from sprint_burnup, so the rule is the same as for the cumulative
+    chart: time in columns marked counts_as_work while a card was in that sprint and inside its dates (a running
+    sprint stops at `now`). Sprints that tracked nothing (before time tracking was in use) have 0, they are not
+    left out. Because a card's time is counted only for the sprint it was in, the bars add up to
+    `total_minutes` (the sum of time_by_project_all_sprints). `done_cards` and `cards` count the cards in the
+    sprint now, the same figures the Sprints page shows. Planned sprints (not started, though one may carry a start date) are not listed."""
+    now = now or datetime.now(timezone.utc)
+    counts = _sprint_counts(conn)
+    rows = []
+    for r in conn.execute("SELECT * FROM sprints WHERE start_date IS NOT NULL AND start_date != '' AND state != 'planned' "
+                          "ORDER BY start_date, end_date, id").fetchall():
+        cards, done = counts.get(r['id'], (0, 0))
+        part = sprint_burnup(conn, r['id'], now=now)
+        rows.append({'id': r['id'], 'name': r['name'], 'state': r['state'], 'start_date': r['start_date'],
+                     'end_date': r['end_date'], 'minutes': part['total_minutes'], 'by_project': part['by_project'],
+                     'done_cards': done, 'cards': cards})
+    return {'sprints': rows, 'total_minutes': sum(x['minutes'] for x in rows), 'as_of': _iso(now)}
+
+
 def sprint_burnup(conn, sprint_id, now=None, step='day', hide_non_working=None):
     """Cumulative minutes spent on a sprint's cards, per day, for the burn-up page.
 
