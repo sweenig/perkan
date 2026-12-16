@@ -3498,3 +3498,86 @@ class ScheduledCloseTests(InActiveSprint, Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SimilarCardsTests(Base):
+    """similar_cards: ranking and exclusions on a small fixture. Finished cards get history rows by hand so their
+    work minutes are known: 'doing' counts as work, a stay of N minutes there is N work minutes."""
+
+    def make(self, cid, title, project='', desc='', done=True, minutes=30, outlier=False, created='2026-11-01T08:00:00Z',
+             finished='2026-11-02T09:00:00Z'):
+        with db.write() as conn:
+            conn.execute('INSERT INTO cards (id, column_id, title, description, project, color, ord, created_at, outlier) '
+                         'VALUES (?,?,?,?,?,?,?,?,?)',
+                         (cid, 'done' if done else 'todo', title, desc, project, '#000', 9e6 + len(cid), created, 1 if outlier else 0))
+            if done:
+                start = datetime.datetime.strptime(finished, '%Y-%m-%dT%H:%M:%SZ') - datetime.timedelta(minutes=minutes)
+                rows = [('todo', None, created), ('doing', 'todo', start.strftime('%Y-%m-%dT%H:%M:%SZ')), ('done', 'doing', finished)]
+                for to, frm, at in rows:
+                    conn.execute('INSERT INTO card_history (card_id, from_column, to_column, at, source) VALUES (?,?,?,?,?)',
+                                 (cid, frm, to, at, 'api'))
+
+    def setUp(self):
+        super().setUp()
+        self.c.put('/api/column/doing', json={'counts_as_work': True})
+        self.c.put('/api/column/done', json={'is_done': True})
+        self.make('a', 'Add LogicMonitor location audit dashboard', 'LM MCP', 'dashboard of locations', minutes=40)
+        self.make('b', 'Roles can be created and deleted', 'LM MCP', 'role tools', minutes=15)
+        self.make('c', 'Fix perkan sprint chart colours', 'Perkan', 'chart colours', minutes=20)
+        self.make('stuck', 'Location audit dashboard timer', 'LM MCP', 'dashboard of locations', minutes=548, outlier=True)
+        self.make('zero', 'Location audit dashboard zero', 'LM MCP', 'dashboard of locations', minutes=0)
+        self.make('open', 'Location audit dashboard open work', 'LM MCP', 'dashboard of locations', done=False)
+
+    def sim(self, cid, **q):
+        return self.get('/api/card/%s/similar%s' % (cid, ('?' + '&'.join('%s=%s' % kv for kv in q.items())) if q else ''))
+
+    def test_ranking_exclusions_and_counts(self):
+        self.make('new', 'Location audit dashboard for a customer', 'LM MCP', 'dashboard of locations', done=False)
+        out = self.sim('new')
+        ids = [n['id'] for n in out['neighbours']]
+        self.assertEqual(ids[0], 'a')                                  # closest match first
+        self.assertNotIn('stuck', ids)                                 # outlier skipped, and counted
+        self.assertEqual(out['skipped_outliers'], 1)
+        self.assertNotIn('zero', ids)                                  # no work minutes
+        self.assertNotIn('open', ids)                                  # not finished
+        self.assertNotIn('new', ids)                                   # never its own neighbour
+        self.assertEqual(out['candidates'], 3)
+        self.assertEqual(set(out['neighbours'][0]), {'id', 'title', 'project', 'work_minutes', 'similarity'})
+        self.assertIn(out['neighbours'][0]['work_minutes'], (40,))
+        sims = [n['similarity'] for n in out['neighbours']]
+        self.assertEqual(sims, sorted(sims, reverse=True))
+
+    def test_limit_and_errors(self):
+        self.assertEqual(len(self.sim('open', limit=2)['neighbours']), 2)
+        self.assertEqual(len(self.sim('open', limit='1')['neighbours']), 1)
+        for bad in ('0', '16', 'x'):
+            self.assertEqual(self.c.get('/api/card/open/similar?limit=' + bad).status_code, 400, bad)
+        self.assertEqual(self.c.get('/api/card/nope/similar').status_code, 404)
+
+    def test_done_card_does_not_see_cards_finished_after_it_was_created(self):
+        self.make('early', 'Location dashboard early', 'LM MCP', 'dashboard of locations', minutes=10,
+                  created='2026-10-01T08:00:00Z', finished='2026-10-02T09:00:00Z')
+        self.make('late', 'Location dashboard late', 'LM MCP', 'dashboard of locations', minutes=10,
+                  created='2026-12-01T08:00:00Z', finished='2026-12-02T09:00:00Z')
+        out = self.sim('early')
+        ids = [n['id'] for n in out['neighbours']]
+        self.assertNotIn('early', ids)
+        self.assertNotIn('late', ids)
+        self.assertEqual(out['skipped_finished_later'], 4)             # a, b, c and late all finished after it was created
+        self.assertEqual(ids, [])
+        self.assertIn('late', [n['id'] for n in self.sim('open')['neighbours']])
+
+    def test_title_is_cut_and_tool_is_listed(self):
+        self.make('long', 'x' * 120, 'LM MCP', done=True, minutes=5)
+        t = next(n for n in self.sim('open', limit=15)['neighbours'] if n['id'] == 'long')['title']
+        self.assertEqual(len(t), 80)
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+        tool = next(t for t in r.get_json()['result']['tools'] if t['name'] == 'similar_cards')
+        self.assertEqual(tool['inputSchema']['required'], ['id'])
+        self.assertIn('15', tool['description'])
+
+    def test_over_mcp(self):
+        r = self.c.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                      'params': {'name': 'similar_cards', 'arguments': {'id': 'open', 'limit': '2'}}})
+        out = r.get_json()['result']['structuredContent']
+        self.assertEqual(len(out['neighbours']), 2)

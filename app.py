@@ -677,6 +677,21 @@ def get_card(card_id):
     return jsonify(dict(card, column=column_id))
 
 
+@app.route('/api/card/<card_id>/similar', methods=['GET'])
+def get_similar_cards(card_id):
+    """The finished cards most like this one with their minutes worked (plain text matching, read-only)."""
+    limit = 8
+    if request.args.get('limit') not in (None, ''):
+        limit = _int_or_none(request.args.get('limit'))
+        if limit is None or not 1 <= limit <= 15:
+            return jsonify({'error': 'limit must be an integer from 1 to 15'}), 400
+    with db.read() as conn:
+        out = db.similar_cards(conn, card_id, limit)
+    if out is None:
+        return jsonify({'error': 'card not found'}), 404
+    return jsonify(out)
+
+
 @app.route('/api/card', methods=['POST'])
 def create_card():
     data = request.get_json() or {}

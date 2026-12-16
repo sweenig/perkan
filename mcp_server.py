@@ -209,6 +209,10 @@ def _tool_backdate_card(args):
     return _api('POST', f"/api/card/{args.get('id', '')}/backdate", {'minutes': args.get('minutes')})
 
 
+def _tool_similar_cards(args):
+    return _api('GET', _with_query(f"/api/card/{args.get('id', '')}/similar", args, ['limit']))
+
+
 def _tool_get_card_stats(args):
     return _api('GET', _with_query('/api/stats', args, ['project', 'sprint', 'created_since', 'completed_since', 'cards']))
 
@@ -442,6 +446,18 @@ TOOLS = [
            'confirm': {'type': 'boolean', 'description': 'true to really merge and delete the source; leave out '
                                                          '(or false) to get a preview only.'}},
           ['source', 'target']), _tool_merge_cards),
+    ('similar_cards', 'The finished cards most like a given card, with their real minutes worked (work_minutes) and a '
+                      'similarity from 0 to 1: evidence to read when estimating, not a prediction. Plain text matching '
+                      '(TF-IDF on project, title and description), no AI. Only Done cards with work minutes above 0 count '
+                      '(closed sprints included); the card itself and outlier-flagged cards are never neighbours (the '
+                      'result counts skipped_outliers); for a done card, cards finished after it was created are left out. '
+                      'Weakness: in a test on 75 held-out cards this method was about as accurate as always guessing "15 '
+                      'minutes or less" (59% right bucket, 75% within one), so weigh the neighbours, do not copy them. '
+                      'Cost: one card per call, about 3.8k tokens per card estimated in the spike; output is compact '
+                      '(id, title cut to 80 characters, project, minutes, similarity). Read-only.',
+     _obj({'id': dict(_STR, description='Card to find neighbours for.'),
+           'limit': {'type': 'integer', 'minimum': 1, 'maximum': 15, 'description': 'Neighbours to return (default 8, max 15).'}},
+          ['id']), _tool_similar_cards),
     ('delete_card', 'Delete a card by id.', _obj({'id': _STR}, ['id']), _tool_delete_card),
     ('list_columns', 'List columns (id, title, color, hidden, is_done, is_current_done, stacked, stack_group, counts_as_work) without cards. Hidden '
                      'columns are left out unless include_hidden is true. The result also has "current_done" '
