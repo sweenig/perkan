@@ -1017,6 +1017,8 @@ def card_history(card_id):
            'time_in_columns': time_in_columns, 'notes': notes,
            'estimates': db.card_estimates(
                card, time_in_columns['work_minutes'] if time_in_columns['known'] else None)}
+    if card.get('estimate_source'):
+        out['estimates']['estimate_source'] = card['estimate_source']     # who set the final estimate (only when there is one)
     if merged:
         out['merged_activity'] = merged     # moves of cards merged into this one; not part of the dates above
     return jsonify(out)
