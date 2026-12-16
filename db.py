@@ -2228,7 +2228,7 @@ def _migrate_17_to_18(conn):
 
 
 def _migrate_18_to_19(conn):
-    """v19 adds cards.original_estimate, final_estimate (whole minutes), estimate_source (human or laya, for the
+    """v19 adds cards.original_estimate, final_estimate (whole minutes), estimate_source (human, laya or ai, for the
     final estimate) and original_locked (set once the card is in an active sprint). Existing cards start with no
     estimate and unlocked."""
     have = {r['name'] for r in conn.execute('PRAGMA table_info(cards)')}
