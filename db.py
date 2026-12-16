@@ -846,7 +846,7 @@ def card_estimates(card, work_minutes):
     return out
 
 
-def card_stats(conn, project=None, created_since=None, completed_since=None, now=None, sprint=None):
+def card_stats(conn, project=None, created_since=None, completed_since=None, now=None, sprint=None, fields=None):
     """Durations in days for every card, plus summaries overall, per project and per column.
 
     backlog_days     created -> started        (how long it sat before being worked)
@@ -859,6 +859,8 @@ def card_stats(conn, project=None, created_since=None, completed_since=None, now
     sprint (an id, "active" or "backlog") limits the cards to one sprint. by_sprint summarises every sprint:
     committed / completed / carried (snapshotted when it closed, live counts while it is open) and the
     lead/work time summaries of its completed cards.
+    fields (a list of card keys) trims each entry of 'cards' to those keys plus id, so a long list fits in a tool
+    result; the summaries are computed from the full rows either way.
     """
     now = now or now_iso()
     cards, _total = list_cards(conn, project=project, include_hidden=True, include_closed=True, sprint=sprint)
@@ -891,10 +893,12 @@ def card_stats(conn, project=None, created_since=None, completed_since=None, now
             row['in_column_days'] = _days(row['column_since'], now)
         if not any(k in row for k in ('created_at', 'started_at', 'completed_at', 'column_since')):
             continue        # nothing was ever recorded for this card (it predates history)
+        worked = card_time_in_columns(conn, c['id'])
+        work_minutes = worked['work_minutes'] if worked['known'] else None
+        if work_minutes is not None:
+            row['work_minutes'] = work_minutes          # every card, estimated or not, same figure as the card page
         if c.get('original_estimate') is not None or c.get('final_estimate') is not None:
-            worked = card_time_in_columns(conn, c['id'])
-            row.update({k: v for k, v in card_estimates(c, worked['work_minutes'] if worked['known'] else None).items()
-                        if v is not None})
+            row.update({k: v for k, v in card_estimates(c, work_minutes).items() if v is not None})
         rows.append(row)
 
     metrics = ('backlog_days', 'work_days', 'lead_days')
@@ -935,9 +939,14 @@ def card_stats(conn, project=None, created_since=None, completed_since=None, now
                 'excluded_outliers': sum(1 for r in subset if r.get('outlier') and r.get('work_minutes')
                                          and (r.get('original_estimate') or r.get('final_estimate')))}
 
+    shown = rows
+    if fields:
+        keep = set(fields) | {'id'}
+        shown = [{k: v for k, v in r.items() if k in keep} for r in rows]
+
     return {
         'as_of': now,
-        'cards': rows,
+        'cards': shown,
         'by_sprint': sprint_summaries,
         'summary': dict(summarize(rows), cards=len(rows), completed=sum(1 for r in rows if 'completed_at' in r),
                         estimate_error=estimates(rows)),

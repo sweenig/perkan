@@ -915,6 +915,9 @@ def update_card(card_id):
         return jsonify(card_obj)
 
 
+STATS_COMPACT_FIELDS = ['project', 'completed_at', 'work_minutes', 'original_estimate', 'final_estimate']
+
+
 @app.route('/api/stats', methods=['GET'])
 def stats():
     """Durations in days per card (backlog, work, lead, time in current column) with summaries.
@@ -937,12 +940,20 @@ def stats():
     completed_since, err = bound('completed_since')
     if err:
         return jsonify({'error': err}), 400
+    fields = [f.strip() for f in (args.get('fields') or '').split(',') if f.strip()] or None
+    if _truthy(args.get('compact')) and not fields:
+        fields = STATS_COMPACT_FIELDS
     with db.read() as conn:
         result = db.card_stats(conn, project=args.get('project') or None,
                                created_since=created_since, completed_since=completed_since,
-                               sprint=args.get('sprint') or None)
+                               sprint=args.get('sprint') or None, fields=fields)
     if args.get('cards') is not None and not _truthy(args.get('cards')):
         result.pop('cards')
+    elif _truthy(args.get('compact')):
+        # columnar card list with no summaries: the shortest form, for lists of hundreds of cards
+        columns = ['id'] + [f for f in fields if f != 'id']
+        result = {'as_of': result['as_of'], 'fields': columns,
+                  'rows': [[r.get(f) for f in columns] for r in result['cards']]}
     return jsonify(result)
 
 
