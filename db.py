@@ -428,6 +428,40 @@ def get_card(conn, card_id):
     return _flag_additions(conn, [card])[0], row['column_id']
 
 
+def similar_cards(conn, card_id, limit=8):
+    """The finished cards most like a card, with their minutes worked, by plain text matching (see similar.py).
+    Returns None for an unknown card. Candidates are cards in a done column (closed sprints included) with work
+    minutes above 0, never the card itself; outlier-flagged ones are skipped and counted; when the card is itself
+    done, cards finished after it was created are left out."""
+    import similar
+    target, _col = get_card(conn, card_id)
+    if target is None:
+        return None
+    done = {r['id'] for r in conn.execute('SELECT id FROM columns WHERE is_done = 1')}
+    cards, _total = list_cards(conn, include_hidden=True, include_closed=True)
+    target_done = any(c['id'] == card_id and c['column'] in done for c in cards)
+    pool, skipped, later = [], 0, 0
+    for c in cards:
+        if c['id'] == card_id or c['column'] not in done:
+            continue
+        if c.get('outlier'):
+            skipped += 1
+            continue
+        worked = card_time_in_columns(conn, c['id'])
+        if not worked['known'] or worked['work_minutes'] <= 0:
+            continue
+        if target_done and target.get('created_at') and (c.get('completed_at') or '') > target['created_at']:
+            later += 1
+            continue
+        pool.append(dict(c, work_minutes=worked['work_minutes']))
+    ranked = similar.rank(target, pool)[:limit]
+    title = lambda t: t if len(t) <= 80 else t[:79] + '\u2026'
+    return {'id': card_id, 'neighbours': [
+                {'id': c['id'], 'title': title(c.get('title') or ''), 'project': c.get('project', ''),
+                 'work_minutes': c['work_minutes'], 'similarity': round(sim, 2)} for sim, c in ranked],
+            'candidates': len(pool), 'skipped_outliers': skipped, 'skipped_finished_later': later}
+
+
 # ---------------------------------------------------------------- writing cards
 
 def insert_card(conn, column_id, card):
