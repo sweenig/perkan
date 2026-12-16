@@ -140,3 +140,15 @@ test('a meeting card shows the calendar badge before its title, like the board; 
   assert.equal(cards[1].querySelector('.card-meeting'), null);
   page.close();
 });
+
+test('an outlier card shows the warning badge in its sprint row; other cards do not', async () => {
+  const data = sampleData();
+  data.cards[0].outlier = true;
+  const page = await open('/sprints', data);
+  const rows = [...page.document.querySelectorAll('.sp-card')].filter((li) => ['Alpha card', 'Beta card'].includes(li.querySelector('.sp-card-title').textContent.replace(/^[^A-Za-z]+/, '')));
+  assert.equal(rows.length, 2);
+  const byTitle = Object.fromEntries(rows.map((li) => [li.querySelector('.sp-card-title').textContent.replace(/^[^A-Za-z]+/, ''), li]));
+  assert.equal(byTitle['Alpha card'].querySelector('.sp-card-title .card-outlier').getAttribute('aria-label'), 'Outlier');
+  assert.equal(byTitle['Beta card'].querySelector('.card-outlier'), null);
+  page.close();
+});
