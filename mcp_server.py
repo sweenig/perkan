@@ -378,7 +378,9 @@ TOOLS = [
                          "work. It is {known: false, reason} for cards with no recorded column history, never zeros. A card that "
                          "other cards were merged into (merge_cards) also has merged_activity: the merged cards' column "
                          "and sprint moves with their original timestamps and merged_from {id, title}; they do not "
-                         "change this card's own dates or time_in_columns.",
+                         "change this card's own dates or time_in_columns. The estimates block gives original_estimate, "
+                         "final_estimate, estimate, work_minutes and the errors, plus estimate_source (human, laya or ai: who set the "
+                         "final estimate) whenever a final estimate exists.",
      _obj({'id': _STR}, ['id']), _tool_get_card_history),
     ('add_card_note', "Append a timestamped progress note to a card without resending its description. Returns the "
                       "card id and the new note ({id, at, text, source}), not the card. Notes are listed under "

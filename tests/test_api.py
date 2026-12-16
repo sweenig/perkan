@@ -2963,6 +2963,19 @@ class CardEstimateTests(Base):
         self.assertEqual(self.put('t1', title='renamed')['estimate_source'], 'human')       # other edits keep it
         self.assertEqual(self.put('t1', final_estimate=40)['estimate_source'], 'human')     # a new value without a source
 
+    def test_card_history_names_who_set_the_final_estimate(self):
+        def history(card_id):
+            return self.get(f'/api/card/{card_id}/history')['estimates']
+        self.assertNotIn('estimate_source', history('t1'))                                  # no final estimate, no source
+        for source in ('ai', 'laya', 'human'):
+            self.put('t1', final_estimate=30, estimate_source=source)
+            self.assertEqual(history('t1')['estimate_source'], source)
+            self.assertEqual(self.call('get_card_history', id='t1')['estimates']['estimate_source'], source)
+        self.put('t1', final_estimate=None)
+        self.assertNotIn('estimate_source', history('t1'))
+        import mcp_server
+        self.assertIn('estimate_source', next(t for t in mcp_server.TOOLS if t[0] == 'get_card_history')[1])
+
     def test_estimate_source_ai_sits_beside_human_and_laya(self):
         self.put('t1', final_estimate=30, estimate_source='ai')
         self.put('t2', final_estimate=45)                                                   # by hand: still human
