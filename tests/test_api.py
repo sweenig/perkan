@@ -2353,6 +2353,21 @@ class PageTests(Base):
         self.assertIn(b'.card.card-truncated .card-desc{display:none}', css)
         self.assertNotIn(b'line-clamp', css)
 
+    def test_actions_dialog_merge_panel_has_layout_rules(self):
+        # index.html does not load card.css, so the board dialog needs its own copy
+        css = self.c.get('/static/style.css').data
+        self.assertIn(b'#cardActionsModal .card-page-merge-panel{display:flex', css)
+        self.assertIn(b'#cardActionsModal .card-page-merge-panel[hidden]{display:none}', css)
+        self.assertIn(b'#cardActionsModal .card-page-merge-panel input[type=search]{flex:1 1 100%}', css)
+        self.assertIn(b'.card-page-merge-result.selected', css)
+
+    def test_card_page_styles_number_and_search_inputs_and_checkbox_rows(self):
+        card_css = self.c.get('/static/card.css').data
+        self.assertIn(b'.card-page input[type=number]', card_css)
+        self.assertIn(b'.card-page input[type=search]', card_css)
+        self.assertIn(b'.card-page label.card-page-meeting{display:flex', card_css)
+        self.assertIn(b'.card-page-merge-panel input[type=search]{box-sizing', self.c.get('/static/style.css').data)
+
     def test_card_has_no_dates_line_and_added_badge_sits_in_footer(self):
         js = self.c.get('/static/app.js').data.decode()
         self.assertNotIn('card-dates', js)

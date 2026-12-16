@@ -26,8 +26,11 @@
 .card-page-grid{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:20px}
 @media (max-width:1100px){.card-page-grid{grid-template-columns:1fr}}
 .card-page label{display:block;font-size:12px;color:#aab;margin:12px 0 4px}
-.card-page input[type=text],.card-page input[type=url],.card-page select,.card-page textarea{width:100%;box-sizing:border-box;padding:8px 10px;background:#0f0f18;color:#e6e8ee;border:1px solid #2a2a3a;border-radius:6px;font:inherit}
+.card-page input[type=text],.card-page input[type=url],.card-page input[type=number],.card-page input[type=search],.card-page select,.card-page textarea{width:100%;box-sizing:border-box;padding:8px 10px;background:#0f0f18;color:#e6e8ee;border:1px solid #2a2a3a;border-radius:6px;font:inherit}
 .card-page textarea{resize:vertical}
+.card-page input:focus,.card-page select:focus,.card-page textarea:focus{outline:none;border-color:#8bb9ff;box-shadow:0 0 0 2px rgba(139,185,255,0.1)}
+.card-page label.card-page-meeting{display:flex;align-items:center;gap:8px;margin:14px 0 0;font-size:14px;color:#e6e8ee}
+.card-page-hint{overflow-wrap:anywhere}
 #cpDesc{height:400px;min-height:400px}
 .card-page-hint{display:block;margin-top:4px;font-size:12px;color:#9aa0b4}
 .card-page-link{background:none;border:0;padding:0;color:#7fb0ff;cursor:pointer;font-size:12px;text-decoration:underline}
@@ -67,5 +70,11 @@
 .card-page-merge { margin-left: auto; }
 .card-page-merge-panel { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .5rem; }
 .card-page-merge-panel[hidden] { display: none; }
-.card-page-merge-panel input[type=search] { flex: 1 1 14rem; }
+.card-page-merge-panel input[type=search] { flex: 1 1 100%; }
+.card-page-merge-results{flex:1 1 100%;display:flex;flex-direction:column;gap:4px;min-width:0}
+.card-page-merge-results:empty{display:none}
+.card-page-merge-result,.card-page-merge-more{width:100%;box-sizing:border-box;text-align:left;padding:7px 10px;border-radius:6px;border:1px solid #3a3a52;background:#1b1b2a;color:#e6e8ee;font:inherit;font-size:13px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card-page-merge-result:hover,.card-page-merge-more:hover{background:#26263a}
+.card-page-merge-result.selected{background:#5b2e8a;border-color:#b78ef5}
+.card-page-merge-more{background:transparent;border-style:dashed;color:#9aa0b4;text-align:center}
 .tl-merged { font-style: italic; }
