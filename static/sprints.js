@@ -157,7 +157,7 @@ function safeColor(c) {
   return /^#[0-9a-fA-F]{3,8}$/.test(c || '') ? c : '#5b2e8a';
 }
 
-// Same pills as the board and list pages: one per project with its card count; click toggles the filter.
+// Same pills as the board page: one per project with its card count; click toggles the filter.
 function renderSprintFilters() {
   const box = $('projectFilters');
   const counts = new Map();
@@ -305,6 +305,14 @@ function cardRow(card, closed) {
     li.appendChild(pill);
   }
   if (card.assignee) li.appendChild(el('span', 'sp-assignee', card.assignee));
+  const linkCount = Array.isArray(card.links) ? card.links.length : 0;
+  if (linkCount) {                      // hover shows the links, as on the board's card (showLinkPreview is app.js's)
+    const links = el('span', 'sp-links', `🔗 ${linkCount}`);
+    links.title = `${linkCount} link${linkCount !== 1 ? 's' : ''}`;
+    links.addEventListener('mouseenter', () => showLinkPreview(card.links, links));
+    links.addEventListener('mouseleave', () => scheduleLinkPreviewHide());
+    li.appendChild(links);
+  }
   const col = state.columns[card.column];
   if (col) {
     const pill = el('span', 'sp-pill sp-status', col.title);
