@@ -871,10 +871,10 @@ if(boardEl){
   render();
 }
 
-// Auto repaint: every 15s re-fetch the board and repaint if something changed
+// Auto repaint: every 3s re-fetch the board and repaint if something changed
 // elsewhere (MCP tools, another tab). Skips while the tab is hidden, while a
 // card is being dragged, or while any modal/dropdown is open, and keeps scroll.
-const AUTO_REPAINT_INTERVAL_MS = 15000;
+const AUTO_REPAINT_INTERVAL_MS = 3000;
 let autoRepaintInFlight = false;
 
 function autoRepaintBusy(){

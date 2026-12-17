@@ -3068,7 +3068,7 @@ class CardTagTests(Base):
         # jsdom by tests/js/sprints.test.js. This just proves the timer and the board rule it mirrors are wired.
         js = self.c.get('/static/sprints.js').data.decode()
         self.assertIn('setInterval(autoRefresh, AUTO_REFRESH_INTERVAL_MS)', js)
-        self.assertIn('AUTO_REFRESH_INTERVAL_MS = 15000', js)                      # the board's interval
+        self.assertIn('AUTO_REFRESH_INTERVAL_MS = 3000', js)                      # the board's interval
         self.assertIn("document.addEventListener('visibilitychange'", js)         # catch up when it shows again
         app_js = self.c.get('/static/app.js').data.decode()
         self.assertIn('.modal:not(.hidden), .split-modal:not(.hidden)', app_js)   # the board's rule this mirrors
