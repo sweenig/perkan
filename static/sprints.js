@@ -42,10 +42,10 @@ async function load() {
   renderSprints();
 }
 
-// Auto refresh, like the board's (app.js): every 15 s re-fetch and repaint only if something changed elsewhere
+// Auto refresh, like the board's (app.js): every 3 s re-fetch and repaint only if something changed elsewhere
 // (MCP tools, another tab). Skips while the tab is hidden, a card is being dragged, any dialog or modal is open
 // or a field has focus, and keeps the scroll position.
-const AUTO_REFRESH_INTERVAL_MS = 15000;
+const AUTO_REFRESH_INTERVAL_MS = 3000;
 let autoRefreshInFlight = false;
 
 function autoRefreshBusy() {

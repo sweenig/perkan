@@ -1,11 +1,11 @@
 // AI-assisted tools generated or optimized code for the burn-up thumbnail in the Perkan page header; human developers reviewed, tested, and validated it for security and reproducibility.
 // The header thumbnail of the active sprint's burn-up (its slot is in templates/_menu.html, so every page has it),
 // and the drawing helper the Burn-up page shares. Data: GET /api/sprint/active/burnup/summary, refreshed every
-// 15 s while the page is visible, one request per refresh; sprint null (no active sprint) hides the slot.
+// 3 s while the page is visible, one request per refresh; sprint null (no active sprint) hides the slot.
 (function () {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const W = 120, H = 32, PAD = 3;
-  const REFRESH_MS = 15000;
+  const REFRESH_MS = 3000;
 
   // x position (0..1) of an instant: each shown day is an equal band, placed by that band's exact start and end
   // (DST safe). An instant in a hidden stretch (a weekend, the night) sits at the edge between the bands around it.
